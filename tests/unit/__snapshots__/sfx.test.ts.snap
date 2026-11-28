@@ -1,0 +1,14 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Soundeffekte (berechnet) > Klänge sind verschieden (Hash je Effekt festgehalten) 1`] = `
+{
+  "ding": "e2a773ad",
+  "impact": "b920d522",
+  "klick": "7a29c3ce",
+  "pop": "05311456",
+  "raumton": "2b7da53d",
+  "riser": "372902e4",
+  "swoosh": "d66d90df",
+  "whoosh": "9a2e9b0f",
+}
+`;
