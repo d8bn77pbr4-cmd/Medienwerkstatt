@@ -152,9 +152,13 @@ export function buildExport(
   // ---- Bild ----
   let cur = '[0:v]';
   let n = 0;
-  const overlay = (label: string, startSec: number, chain: string): void => {
+  /**
+   * Bildgenau: Der Anfang kommt als ganze Zahl in Bildern (Zeitbasis 1/fps nach `fps`), nicht als gerundete Sekunden durch
+   * `/TB` – `+1.033333/TB` bei 30 fps wurde zu Bild 30 statt 31 abgeschnitten (setpts schneidet Nachkommastellen ab).
+   */
+  const overlay = (label: string, startFrames: number, chain: string): void => {
     const next = `[o${++n}]`;
-    const shift = startSec === 0 ? '' : `+${num(startSec)}/TB`;
+    const shift = startFrames === 0 ? '' : `+${startFrames}`;
     g.chains.push(`${label}${chain},setpts=PTS-STARTPTS${shift}[p${n}]`);
     g.chains.push(`${cur}[p${n}]overlay=eof_action=pass${next}`);
     cur = next;
@@ -235,7 +239,7 @@ export function buildExport(
     // lut3d vor scale/pad, damit die Letterbox-Balken nicht mitgegradet werden.
     const parts = [...(m.hdr ? [HDR_TO_SDR] : []), `fps=${num(fps)}`, ...(lut ? [`lut3d=file=${escapeFilterPath(lut)}`] : []), fit];
     if (e.fadeIn > 0) parts.push('format=yuva420p', `fade=t=in:st=0:d=${num(e.fadeIn)}:alpha=1`);
-    overlay(`[${k}:v]`, start, parts.join(','));
+    overlay(`[${k}:v]`, Math.round(start * fps), parts.join(','));
   }
   for (const t of seq.tracks.filter((x) => x.kind === 'video' && !x.muted)) {
     for (const c of seq.clips.filter((x) => x.trackId === t.id && x.kind === 'title').sort((a, b) => a.start - b.start)) {
@@ -245,10 +249,10 @@ export function buildExport(
       const k = addInput(g, ['-loop', '1', '-framerate', num(fps), '-t', num(dur), '-i', png]);
       const fin = c.title.fadeIn / fps;
       const fout = c.title.fadeOut / fps;
-      const parts = ['format=rgba'];
+      const parts = [`fps=${num(fps)}`, 'format=rgba'];
       if (fin > 0) parts.push(`fade=t=in:st=0:d=${num(fin)}:alpha=1`);
       if (fout > 0) parts.push(`fade=t=out:st=${num(dur - fout)}:d=${num(fout)}:alpha=1`);
-      overlay(`[${k}:v]`, c.start / fps, parts.join(','));
+      overlay(`[${k}:v]`, Math.round(c.start), parts.join(','));
     }
   }
   g.chains.push(ranged ? `${cur}trim=start=${num(inSec)}:end=${num(outSec)},setpts=PTS-STARTPTS[vout]` : `${cur}null[vout]`);

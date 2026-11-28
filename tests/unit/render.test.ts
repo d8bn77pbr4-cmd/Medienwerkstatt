@@ -307,11 +307,11 @@ describe('buildExport', () => {
     expect(right[1]).toBe('1.8');
     expect(Number(right[3])).toBeCloseTo(2.2);
     expect(g).toContain('format=yuva420p,fade=t=in:st=0:d=0.4:alpha=1');
-    expect(g).toContain('setpts=PTS-STARTPTS+1.8/TB');
+    expect(g).toContain('setpts=PTS-STARTPTS+45');
   });
   it('Titel: rgba, Fade ein/aus als Alpha, Überlagerung zuletzt', () => {
     expect(g).toContain('format=rgba,fade=t=in:st=0:d=0.32:alpha=1,fade=t=out:st=1.68:d=0.32:alpha=1');
-    expect(g).toContain('setpts=PTS-STARTPTS+0.8/TB');
+    expect(g).toContain('setpts=PTS-STARTPTS+20');
     const ov = [...g.matchAll(/overlay=eof_action=pass/g)].length;
     expect(ov).toBe(3);
   });
@@ -413,8 +413,8 @@ describe('buildExport', () => {
     const v = build(s);
     const gg = graphOf(v.args);
     expect(gg).toContain('fade=t=in:st=0:d=0.2:alpha=1');
-    expect(gg).toContain('setpts=PTS-STARTPTS+2/TB');
-    expect(gg).not.toContain('+1.8/TB');
+    expect(gg).toContain('setpts=PTS-STARTPTS+50');
+    expect(gg).not.toContain('+45/TB');
     const hits = v.args.flatMap((a, i) => (a.endsWith('/m.mov') ? [i] : []));
     expect(v.args.slice(hits[1] - 5, hits[1])).toEqual(['-ss', '0', '-t', '2', '-i']);
   });
@@ -425,7 +425,7 @@ describe('buildExport', () => {
     );
     const gg = graphOf(build(s).args);
     expect(gg).toContain('fade=t=in:st=0:d=0.2:alpha=1');
-    expect(gg).toContain('setpts=PTS-STARTPTS+1.8/TB');
+    expect(gg).toContain('setpts=PTS-STARTPTS+45');
   });
   it('audioFade ohne Vorlauf: Start unverändert, Fades über den linken Überstand', () => {
     const s = seqOf(
