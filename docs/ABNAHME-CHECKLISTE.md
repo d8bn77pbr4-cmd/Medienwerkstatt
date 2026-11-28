@@ -88,6 +88,14 @@ Hintergrund: Ein Medium mit „0:00“ und ohne Bildrate war ein Standbild, kein
 
   Ein Video zeigt etwa `format|format_name=mov,mp4,m4a,3gp,3g2,mj2|duration=12.345` und `stream|codec_name=hevc|codec_type=video|…`. Steht dort `image2`, `png_pipe` oder `mjpeg` ohne Dauer, ist die Datei ein Standbild.
 
+## Keyframes prüfen (Phase 2)
+- [ ] Clip wählen, Reiter „Effekteinstellungen“: Stoppuhr bei „Skalierung“ setzt eine Raute am Abspielkopf; Abspielkopf versetzen, Wert ändern → zweite Raute. Beim Abspielen zoomt das Bild im Programm-Monitor flüssig.
+- [ ] Raute ziehen, ⇧-Klick für mehrere, ⌫ löscht nur die Rauten (der Clip bleibt), F9 setzt „Easy Ease“, Rechtsklick zeigt das Interpolations-Menü. Jede Geste ist ein Schritt für ⌘Z.
+- [ ] Klick zwischen zwei Rauten wählt den Abschnitt (hellblau); der Regler setzt beide Randwerte.
+- [ ] Bewegung (Skalierung, Position, Drehung), Deckkraft über V1 und animierte Belichtung exportieren (`h264_videotoolbox`): Die Datei in QuickTime sieht aus wie die Vorschau (Lage auf ±2 Pixel).
+  Hintergrund: Der Export ändert für bewegte Clips die Bildgröße je Bild (`scale` mit eval=frame → `rotate` → `overlay`); das ist mit ffmpeg 6.1 getestet, nicht mit der Mac-Version des Sidecars.
+- [ ] Lautstärke-Keyframes (Rampe auf −30 dB): beim Abspielen und im Export hörbar leiser.
+
 ## Plattform-Punkte
 
 Nur auf dem Mac prüfbar (im Linux-Container und in Playwright nicht abgedeckt):

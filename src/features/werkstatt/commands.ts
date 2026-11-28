@@ -1,11 +1,13 @@
 import {
   addEditAll,
   addTransition,
+  deleteKeys,
   insertEdit,
   liftDelete,
   removeTransition,
   rippleDelete,
   rippleTrimToPlayhead,
+  setKeysEase,
   toggleLink,
 } from '../../domain/timeline/ops';
 import type { MediaItem, Sequence, TrackId } from '../../domain/timeline/types';
@@ -149,6 +151,14 @@ function withSelection(fn: (seq: Sequence, ids: string[], media: MediaItem[]) =>
   if (project().apply((s, media) => fn(s, ids, media)) && clear) ui().clearSelection();
 }
 
+/** ⌫/⇧⌫ mit gewählten Keyframes (Effekteinstellungen): nur sie löschen, ein Schritt. */
+function deleteSelectedKeys(): boolean {
+  const sel = ui().kfSel;
+  if (!sel) return false;
+  if (project().apply((s) => deleteKeys(s, sel.clipId, sel.keys))) ui().clearKeys();
+  return true;
+}
+
 /** ⌫/⇧⌫ mit gewählter Überblendung: nur sie entfernen. */
 function deleteTransition(): boolean {
   const id = ui().transitionSel;
@@ -200,8 +210,8 @@ export const COMMANDS: Record<CommandId, (ctx: CommandCtx) => void> = {
     const at = ctx.program?.frame;
     if (at !== undefined) project().apply((s, media) => rippleTrimToPlayhead(s, media, at, 'next'));
   },
-  'edit.rippleDelete': () => deleteTransition() || withSelection((s, ids) => rippleDelete(s, ids), true),
-  'edit.lift': () => deleteTransition() || withSelection((s, ids) => liftDelete(s, ids), true),
+  'edit.rippleDelete': () => deleteSelectedKeys() || deleteTransition() || withSelection((s, ids) => rippleDelete(s, ids), true),
+  'edit.lift': () => deleteSelectedKeys() || deleteTransition() || withSelection((s, ids) => liftDelete(s, ids), true),
   'edit.link': () => withSelection((s, ids) => toggleLink(s, ids)),
   'edit.dissolve': (ctx) => transition(ctx, 'video'),
   'edit.audioFade': (ctx) => transition(ctx, 'audio'),
@@ -223,6 +233,11 @@ export const COMMANDS: Record<CommandId, (ctx: CommandCtx) => void> = {
   'file.save': () => void saveNow('project'),
   'export.open': () => ui().setExportOpen(true),
   'help.shortcuts': () => ui().setShortcutsOpen(!ui().shortcutsOpen),
+  // After Effects: F9 = Easy Ease auf die gewählten Keyframes (Ease In/Out), ein Schritt.
+  'keyframe.easyEase': () => {
+    const sel = ui().kfSel;
+    if (sel) project().apply((s) => setKeysEase(s, sel.clipId, sel.keys, 'easeInOut'));
+  },
   // Gewähltes Medium der Bibliothek, sonst das im Quell-Monitor.
   'media.info': (ctx) => {
     const id = ui().binSelection ?? ctx.source?.item?.id ?? null;

@@ -1,5 +1,6 @@
 import { RotateCcw } from 'lucide-react';
 import { TITLE_FONTS } from '../../domain/render/titles';
+import { isAnimated } from '../../domain/timeline/keyframes';
 import { addTitle, setClipProps } from '../../domain/timeline/ops';
 import type { Clip, ColorParams, Sequence, TitleParams, TitleStyle } from '../../domain/timeline/types';
 import { useProject } from '../../state/projectStore';
@@ -46,6 +47,7 @@ export function ColorPanel({ clip }: { clip: Clip | null }) {
   if (!clip || clip.kind !== 'media') return <p className="insp-empty">Wähle einen Bild-Clip, um die Farbe zu korrigieren.</p>;
   const c = clip.color ?? NEUTRAL;
   const changed = clip.color !== null && COLOR_FIELDS.some((f) => c[f.key] !== 0);
+  const keyed = (k: keyof ColorParams) => (k === 'exposure' || k === 'contrast' || k === 'saturation') && isAnimated(clip, k);
   return (
     <>
       <div className="insp-row">
@@ -64,15 +66,17 @@ export function ColorPanel({ clip }: { clip: Clip | null }) {
       {COLOR_FIELDS.map((f) => (
         <Slider
           key={f.key}
-          label={f.label}
+          label={keyed(f.key) ? `${f.label} – animiert` : f.label}
           min={f.min}
           max={f.max}
           step={f.step}
           unit={f.unit}
           value={c[f.key]}
+          disabled={keyed(f.key)}
           onChange={(v) => patch(clip.id, { color: { ...c, [f.key]: v } }, `color-${f.key}`)}
         />
       ))}
+      {COLOR_FIELDS.some((f) => keyed(f.key)) && <p className="insp-hint">Animierte Regler (mit Keyframes) bearbeitest du im Reiter „Effekteinstellungen“.</p>}
       <p className="insp-hint">Steht der Abspielkopf über dem Clip, siehst du die Wirkung im Programm-Monitor und in den Scopes.</p>
     </>
   );

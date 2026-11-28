@@ -1,5 +1,6 @@
 import { Eye, EyeOff, Lock, LockOpen, Maximize2, Volume2, VolumeX, ZoomIn, ZoomOut } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { keyTimes } from '../../domain/timeline/keyframes';
 import { insertEdit } from '../../domain/timeline/ops';
 import type { Clip, Sequence, Track, Transition } from '../../domain/timeline/types';
 import { useProject } from '../../state/projectStore';
@@ -19,7 +20,8 @@ const setTrack = (s: Sequence, id: string, patch: Partial<Track>): Sequence => (
 /** Beschriftung eines Clips in der zugänglichen Liste. */
 export function clipLabel(c: Clip, track: string, names: ReadonlyMap<string, string>, fps: number): string {
   const name = c.kind === 'title' ? `Titel „${c.title?.line1 || 'Titel'}“` : (c.mediaId && names.get(c.mediaId)) || 'Clip';
-  return `${track} · ${name} · ${formatTimecode(c.start, fps)} bis ${formatTimecode(c.start + c.duration, fps)}`;
+  const keyed = keyTimes(c).length ? ' · mit Keyframes' : '';
+  return `${track} · ${name} · ${formatTimecode(c.start, fps)} bis ${formatTimecode(c.start + c.duration, fps)}${keyed}`;
 }
 
 /** „Überblendung V1 · 25 Bilder“ / „Ton-Blende A1 · 10 Bilder“. */

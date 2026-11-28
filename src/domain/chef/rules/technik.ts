@@ -9,7 +9,7 @@ const norm = (name: string) => name.replace(/_v\d{2,3}_/, '_v##_');
 const iv = (i: { start: number; end: number }) => `${fmtDe(i.start, 1)}–${fmtDe(i.end, 1)} s`;
 /** Namen der echten Bedienelemente, auf die die Hinweise zeigen. */
 const SEQ_SETTINGS = 'die Sequenz (Inspektor → Reiter „Sequenz“)';
-const GAIN = '„Pegel (Gain)“ im Inspektor (Reiter „Clip“)';
+const GAIN = '„Pegel (Gain)“ im Inspektor (Reiter „Effekteinstellungen“, Abschnitt „Lautstärke“)';
 export const LIMITER_LABEL = 'Sicherheits-Limiter (−2 dBFS)';
 
 /** Technik-Regeln (Spec §9.2) für eine Video-Abgabe. `prefix` kennzeichnet die Abgabe bei mehreren Videos. */

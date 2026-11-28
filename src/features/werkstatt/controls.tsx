@@ -12,14 +12,19 @@ type SliderProps = {
   unit?: string;
   /** Zahl neben dem Regler zum Eintippen (sonst nur Anzeige). */
   numberInput?: boolean;
+  disabled?: boolean;
+  /** Spanne des Zahlenfelds, falls weiter als die des Reglers (z. B. Drehung über 360°). */
+  numberMin?: number;
+  numberMax?: number;
   onChange(v: number): void;
 };
 
 /** Regler, der dem Zeiger 1:1 folgt; eine Geste (Ziehen/Tippen) ergibt einen Verlaufsschritt. */
-export function Slider({ label, min, max, step, value, unit, numberInput, onChange }: SliderProps) {
+export function Slider({ label, min, max, step, value, unit, numberInput, disabled, numberMin, numberMax, onChange }: SliderProps) {
   const id = useId();
   const end = () => useProject.getState().endGesture();
   const clamp = (v: number) => Math.min(max, Math.max(min, v));
+  const [nMin, nMax] = [numberMin ?? min, numberMax ?? max];
   return (
     <div className="slider">
       <label htmlFor={id}>{label}</label>
@@ -30,6 +35,7 @@ export function Slider({ label, min, max, step, value, unit, numberInput, onChan
         max={max}
         step={step}
         value={value}
+        disabled={disabled}
         onChange={(e) => onChange(clamp(Number(e.target.value)))}
         onPointerUp={end}
         onKeyUp={end}
@@ -40,13 +46,14 @@ export function Slider({ label, min, max, step, value, unit, numberInput, onChan
           type="number"
           className="slider-num"
           aria-label={`${label}${unit ? ` in ${unit}` : ''} als Zahl`}
-          min={min}
-          max={max}
+          min={nMin}
+          max={nMax}
           step={step}
           value={value}
+          disabled={disabled}
           onChange={(e) => {
             const v = Number(e.target.value);
-            if (Number.isFinite(v)) onChange(clamp(v));
+            if (Number.isFinite(v)) onChange(Math.min(nMax, Math.max(nMin, v)));
           }}
           onBlur={end}
         />

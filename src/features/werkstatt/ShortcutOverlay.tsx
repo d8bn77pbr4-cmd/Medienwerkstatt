@@ -66,7 +66,10 @@ export function ShortcutOverlay({ onClose }: { onClose(): void }) {
             </tbody>
           </table>
         </div>
-        <p className="keys-hint">Kürzel wirken nicht, solange ein Eingabefeld Fokus hat. ⌥ beim Ziehen löst die Verknüpfung von Bild und Ton (J-/L-Cut).</p>
+        <p className="keys-hint">
+          Kürzel wirken nicht, solange ein Eingabefeld Fokus hat. ⌥ beim Ziehen löst die Verknüpfung von Bild und Ton (J-/L-Cut). Keyframes: Klick
+          auf eine Raute wählt sie (⇧ fügt hinzu), ⌫ löscht, F9 setzt Easy Ease, Rechtsklick wählt die Interpolation.
+        </p>
       </div>
     </div>
   );

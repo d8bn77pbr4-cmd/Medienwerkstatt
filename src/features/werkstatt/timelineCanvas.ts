@@ -1,3 +1,4 @@
+import { keyTimes } from '../../domain/timeline/keyframes';
 import type { Clip, Frames, Sequence, Track, TrackId } from '../../domain/timeline/types';
 
 /**
@@ -199,7 +200,33 @@ const C = {
   snap: '#f5f5f7',
   hatch: 'rgba(255,255,255,0.07)',
   dropFill: 'rgba(122,162,255,0.22)',
+  keyframe: '#f5f5f7',
+  keyframeEdge: 'rgba(0,0,0,0.55)',
 };
+
+/** Rauten für Keyframes (alle animierten Parameter) am unteren Rand eines Clips; zu dicht liegende entfallen. */
+function drawKeyMarks(ctx: CanvasRenderingContext2D, d: DrawInput, c: Clip, y: number): void {
+  const times = keyTimes(c);
+  if (!times.length) return;
+  const r = 3.5;
+  let lastX = -Infinity;
+  ctx.fillStyle = C.keyframe;
+  ctx.strokeStyle = C.keyframeEdge;
+  ctx.lineWidth = 1;
+  for (const t of times) {
+    const x = frameToX(c.start + t, d.view);
+    if (x - lastX < r * 2 || x < -r || x > d.width + r) continue;
+    lastX = x;
+    ctx.beginPath();
+    ctx.moveTo(x, y - r);
+    ctx.lineTo(x + r, y);
+    ctx.lineTo(x, y + r);
+    ctx.lineTo(x - r, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+}
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 /** Lineal: `MM:SS:FF` (Stunden nur ab 1 h). */
@@ -287,6 +314,7 @@ function drawClip(ctx: CanvasRenderingContext2D, d: DrawInput, row: Row, c: Clip
     ctx.fillStyle = C.clipText;
     ctx.fillText(name, x0 + 6, y + 4);
   }
+  drawKeyMarks(ctx, d, c, y + h - 6);
   ctx.restore();
   if (d.selection.has(c.id)) {
     ctx.strokeStyle = C.accent;

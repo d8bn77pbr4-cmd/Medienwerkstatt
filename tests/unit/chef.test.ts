@@ -120,7 +120,7 @@ describe('Technik', () => {
       expect(h).not.toMatch(/Ton-Inspektor|Master-Pegel|Wandle|umwandeln|Codec .* im Export/);
     }
     expect(find(e, 'loudness').fix).toContain('„Pegel (Gain)“');
-    expect(find(e, 'loudness').fix).toContain('Reiter „Clip“');
+    expect(find(e, 'loudness').fix).toContain('Reiter „Effekteinstellungen“');
     expect(find(e, 'truePeak').fix).toContain('„Sicherheits-Limiter (−2 dBFS)“');
     expect(find(e, 'clipping').fix).toContain('„Pegel (Gain)“');
     expect(find(e, 'mixedFps').fix).toContain('Drehe am Handy mit 25 fps');

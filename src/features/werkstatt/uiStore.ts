@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type { Panel } from '../../domain/chef/types';
-import type { TrackId } from '../../domain/timeline/types';
+import type { AnimParam, TrackId } from '../../domain/timeline/types';
+import type { KeyRef } from '../../domain/timeline/ops';
 import { DEFAULT_PX_PER_SEC, MAX_PX_PER_SEC, MIN_PX_PER_SEC } from './timelineCanvas';
 
 export type Tool = 'select' | 'razor' | 'ripple' | 'roll' | 'hand';
@@ -42,6 +43,10 @@ export interface WerkstattUi {
   binSelection: string | null;
   /** Medium, dessen „Medien-Info“ offen ist. */
   mediaInfoId: string | null;
+  /** Gewählte Keyframes in den Effekteinstellungen (ein Clip; ⌫ löscht sie, F9 = Easy Ease). */
+  kfSel: { clipId: string; keys: KeyRef[] } | null;
+  /** Gewählter Abschnitt zwischen zwei Keyframes: Wertänderungen setzen beide Ränder. */
+  kfSection: { clipId: string; param: AnimParam; from: number; to: number } | null;
 
   setTool(t: Tool): void;
   toggleSnapping(): void;
@@ -65,6 +70,11 @@ export interface WerkstattUi {
   showNotice(text: string | null): void;
   selectMedia(id: string | null): void;
   openMediaInfo(id: string | null): void;
+  /** Keyframes wählen: ersetzen oder (⇧) hinzufügen/abwählen. Hebt einen gewählten Abschnitt auf. */
+  selectKeys(clipId: string, keys: KeyRef[], mode?: 'replace' | 'toggle'): void;
+  selectSection(s: WerkstattUi['kfSection']): void;
+  /** Keyframe-Auswahl und Abschnitt aufheben. */
+  clearKeys(): void;
   /** Sprungziel erledigt. */
   clearFocusRequest(): void;
   /** Neues Projekt: Auswahl, Marken, Ansicht und Hinweise zurücksetzen (Werkzeug, Einrasten und ein offenes Sprungziel bleiben). */
@@ -93,22 +103,27 @@ const initial = () => ({
   notice: null,
   binSelection: null as string | null,
   mediaInfoId: null as string | null,
+  kfSel: null as WerkstattUi['kfSel'],
+  kfSection: null as WerkstattUi['kfSection'],
 });
+
+const NO_KEYS = { kfSel: null, kfSection: null };
 
 export const useWerkstatt = create<WerkstattUi>()((set, get) => ({
   ...initial(),
   setTool: (tool) => set({ tool }),
   toggleSnapping: () => set({ snapping: !get().snapping }),
   select: (ids, mode = 'replace') => {
-    if (mode === 'replace') return set({ selection: [...new Set(ids)], transitionSel: null });
+    if (mode === 'replace') return set({ selection: [...new Set(ids)], transitionSel: null, ...NO_KEYS });
     const cur = new Set(get().selection);
     // ⇧: hinzufügen; sind alle schon gewählt, abwählen
     if (ids.length && ids.every((id) => cur.has(id))) for (const id of ids) cur.delete(id);
     else for (const id of ids) cur.add(id);
-    set({ selection: [...cur], transitionSel: null });
+    set({ selection: [...cur], transitionSel: null, ...NO_KEYS });
   },
-  clearSelection: () => (get().selection.length || get().transitionSel ? set({ selection: [], transitionSel: null }) : undefined),
-  selectTransition: (id) => set({ transitionSel: id, selection: [], ...(id ? { inspectorTab: 'clip' as InspectorTab } : {}) }),
+  clearSelection: () =>
+    get().selection.length || get().transitionSel || get().kfSel || get().kfSection ? set({ selection: [], transitionSel: null, ...NO_KEYS }) : undefined,
+  selectTransition: (id) => set({ transitionSel: id, selection: [], ...NO_KEYS, ...(id ? { inspectorTab: 'clip' as InspectorTab } : {}) }),
   setTarget: (kind, id) => set({ targets: { ...get().targets, [kind]: id } }),
   setZoom: (pxPerSec, scroll) =>
     set({ pxPerSec: Math.min(MAX_PX_PER_SEC, Math.max(MIN_PX_PER_SEC, pxPerSec)), ...(scroll !== undefined ? { scroll: Math.max(0, scroll) } : {}) }),
@@ -129,6 +144,20 @@ export const useWerkstatt = create<WerkstattUi>()((set, get) => ({
   showNotice: (notice) => set({ notice }),
   selectMedia: (binSelection) => (binSelection !== get().binSelection ? set({ binSelection }) : undefined),
   openMediaInfo: (mediaInfoId) => set({ mediaInfoId, ...(mediaInfoId ? { binSelection: mediaInfoId } : {}) }),
+  selectKeys: (clipId, keys, mode = 'replace') => {
+    const cur = get().kfSel;
+    const same = (a: KeyRef, b: KeyRef) => a.param === b.param && a.t === b.t;
+    if (mode === 'replace' || !cur || cur.clipId !== clipId) return set({ kfSel: keys.length ? { clipId, keys } : null, kfSection: null });
+    const next = [...cur.keys];
+    for (const k of keys) {
+      const i = next.findIndex((x) => same(x, k));
+      if (i >= 0) next.splice(i, 1);
+      else next.push(k);
+    }
+    set({ kfSel: next.length ? { clipId, keys: next } : null, kfSection: null });
+  },
+  selectSection: (kfSection) => set({ kfSection, kfSel: null }),
+  clearKeys: () => (get().kfSel || get().kfSection ? set(NO_KEYS) : undefined),
   clearFocusRequest: () => (get().focusRequest ? set({ focusRequest: null }) : undefined),
   resetForProject: () => {
     const { tool, snapping, focusRequest, inspectorTab, pxPerSec } = get();

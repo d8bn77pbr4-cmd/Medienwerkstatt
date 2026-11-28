@@ -5,13 +5,14 @@ import { removeTransition, setTransitionDuration } from '../../domain/timeline/o
 import { withFormat } from '../../domain/timeline/sequence';
 import type { Clip, Sequence, Transition } from '../../domain/timeline/types';
 import { useProject } from '../../state/projectStore';
-import { IntField, Slider } from './controls';
-import { ColorPanel, TitlePanel, onKind, patchClip, primaryClip } from './inspectorParts';
+import { IntField } from './controls';
+import { EffectControls, type PlayheadSource } from './EffectControls';
+import { ColorPanel, TitlePanel, onKind, primaryClip } from './inspectorParts';
 import { formatTimecode } from './timecode';
 import { useWerkstatt, type InspectorTab } from './uiStore';
 
 const TABS: { id: InspectorTab; label: string }[] = [
-  { id: 'clip', label: 'Clip' },
+  { id: 'clip', label: 'Effekteinstellungen' },
   { id: 'farbe', label: 'Farbe' },
   { id: 'titel', label: 'Titel' },
   { id: 'sequenz', label: 'Sequenz' },
@@ -26,10 +27,10 @@ export const RESOLUTIONS = [
 ];
 export const FRAME_RATES = [25, 50, 30, 24];
 
-type Props = { spec: VideoSpec | null; playhead: () => number };
+type Props = { spec: VideoSpec | null; playhead: () => number; engine?: PlayheadSource | null };
 
-/** Eigenschaften rechts: Reiter Clip, Farbe, Titel, Sequenz (schrittweise: nur was zur Auswahl passt). */
-export function Inspector({ spec, playhead }: Props) {
+/** Eigenschaften rechts: Reiter Effekteinstellungen, Farbe, Titel, Sequenz (schrittweise: nur was zur Auswahl passt). */
+export function Inspector({ spec, playhead, engine = null }: Props) {
   const seq = useProject((s) => s.seq)!;
   const selection = useWerkstatt((s) => s.selection);
   const transitionSel = useWerkstatt((s) => s.transitionSel);
@@ -73,7 +74,7 @@ export function Inspector({ spec, playhead }: Props) {
         ))}
       </div>
       <div className="insp-panel" role="tabpanel" id={`insp-panel-${tab}`} aria-labelledby={`insp-tab-${tab}`}>
-        {tab === 'clip' && (transition ? <TransitionPanel seq={seq} t={transition} /> : <ClipPanel seq={seq} clip={primary} />)}
+        {tab === 'clip' && (transition ? <TransitionPanel seq={seq} t={transition} /> : <ClipPanel seq={seq} clip={primary} engine={engine} />)}
         {tab === 'farbe' && <ColorPanel clip={onKind(seq, primary, 'video')} />}
         {tab === 'titel' && <TitlePanel clip={primary} playhead={playhead} />}
         {tab === 'sequenz' && <SequencePanel seq={seq} spec={spec} />}
@@ -82,12 +83,12 @@ export function Inspector({ spec, playhead }: Props) {
   );
 }
 
-function ClipPanel({ seq, clip }: { seq: Sequence; clip: Clip | null }) {
+/** Kopf (Name, Spur, Zeiten) und die Effekteinstellungen des gewählten Clips. */
+function ClipPanel({ seq, clip, engine }: { seq: Sequence; clip: Clip | null; engine: PlayheadSource | null }) {
   const media = useProject((s) => s.project?.media);
   if (!clip) return <p className="insp-empty">Wähle einen Clip in der Timeline (Klick oder Clip-Liste).</p>;
   const tc = (f: number) => formatTimecode(f, seq.fps);
   const name = clip.kind === 'title' ? `Titel „${clip.title?.line1 ?? ''}“` : (media?.find((m) => m.id === clip.mediaId)?.name ?? 'Clip');
-  const audio = clip.kind === 'media' ? onKind(seq, clip, 'audio') : null;
   const track = (c: Clip) => seq.tracks.find((t) => t.id === c.trackId)?.name ?? c.trackId;
   return (
     <>
@@ -110,21 +111,7 @@ function ClipPanel({ seq, clip }: { seq: Sequence; clip: Clip | null }) {
           <dd className="tc">{tc(clip.duration)}</dd>
         </div>
       </dl>
-      <h3 className="insp-sub">Ton{audio && audio.id !== clip.id ? ` (${track(audio)})` : ''}</h3>
-      {clip.kind === 'title' ? (
-        <p className="insp-empty">Titel bearbeitest du im Reiter „Titel“.</p>
-      ) : !audio ? (
-        <p className="insp-empty">Dieser Clip hat keinen Ton.</p>
-      ) : (
-        <>
-          <Slider label="Pegel (Gain)" min={-60} max={12} step={0.5} unit="dB" numberInput value={audio.gainDb} onChange={(v) => patchClip(audio.id, { gainDb: v }, 'gain')} />
-          <div className="insp-grid">
-            <IntField label="Blende ein (Bilder)" value={audio.fadeIn} min={0} max={audio.duration} onChange={(v) => patchClip(audio.id, { fadeIn: v }, 'fadeIn')} />
-            <IntField label="Blende aus (Bilder)" value={audio.fadeOut} min={0} max={audio.duration} onChange={(v) => patchClip(audio.id, { fadeOut: v }, 'fadeOut')} />
-          </div>
-          <p className="insp-hint">Kurze Blenden an Tonschnitten verhindern Klicks.</p>
-        </>
-      )}
+      <EffectControls seq={seq} clip={clip} engine={engine} />
     </>
   );
 }

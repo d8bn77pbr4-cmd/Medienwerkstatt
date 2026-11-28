@@ -334,7 +334,7 @@ export function Workspace({ target, heading }: { target: OpenTarget; heading: st
             )}
           </div>
           <div className="ws-side">
-            <Inspector spec={spec} playhead={() => engines?.program.frame ?? 0} />
+            <Inspector spec={spec} playhead={() => engines?.program.frame ?? 0} engine={engines?.program ?? null} />
             {engines && <LevelMeter engine={engines.program} />}
           </div>
         </div>

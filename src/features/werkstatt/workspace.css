@@ -112,7 +112,7 @@
 .insp { padding: 10px 12px; flex: 1; }
 .insp-tabs { display: flex; gap: 2px; margin: 8px 0 12px; padding: 2px; border-radius: 7px; background: var(--surface-2); }
 .insp-tabs [role='tab'] {
-  flex: 1; height: 24px; border: 0; border-radius: 5px; background: transparent; color: var(--ink-2); font: inherit; font-size: 12px; cursor: pointer;
+  flex: 1 1 auto; padding: 0 5px; white-space: nowrap; height: 24px; border: 0; border-radius: 5px; background: transparent; color: var(--ink-2); font: inherit; font-size: 12px; cursor: pointer;
 }
 .insp-tabs [role='tab'][aria-selected='true'] { background: #636366; color: var(--ink); font-weight: 600; }
 .insp-empty, .insp-hint { color: var(--muted); font-size: 12px; margin: 6px 0; }
@@ -210,3 +210,55 @@
 .ver-when { flex: 1; font-variant-numeric: tabular-nums; }
 .ver-size { font-variant-numeric: tabular-nums; min-width: 8ch; text-align: right; }
 .ver-confirm p { margin: 0 0 8px; font-size: 13px; }
+
+/* Effekteinstellungen: Zeile je Parameter (Stoppuhr, Navigator, Regler, Keyframe-Spur) */
+.fx-ruler { margin: 10px 0 2px; }
+.fx-ruler input[type='range'] { width: 100%; }
+.fx-ruler-tc { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fx-row { padding: 6px 0 8px; border-top: 1px solid var(--line); }
+.fx-head { display: flex; align-items: center; gap: 2px; margin-bottom: 2px; }
+.fx-label { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fx-watch, .fx-icon {
+  width: 22px; height: 22px; display: inline-grid; place-items: center; flex: none; padding: 0;
+  border: 1px solid transparent; border-radius: 5px; background: transparent; color: var(--ink-2); cursor: pointer;
+}
+.fx-watch svg, .fx-icon svg { width: 14px; height: 14px; }
+.fx-watch:hover, .fx-icon:hover:not(:disabled) { background: var(--surface-2); color: var(--ink); }
+.fx-watch[aria-pressed='true'] { color: var(--accent); border-color: var(--accent); }
+.fx-icon:disabled { opacity: 0.4; cursor: default; }
+.fx-add.is-on { color: var(--accent); }
+.fx-add.is-on svg { fill: currentColor; }
+.fx-nav { display: inline-flex; flex: none; }
+.fx-sec {
+  height: 20px; padding: 0 6px; flex: none; border: 1px solid var(--line-strong); border-radius: 4px;
+  background: transparent; color: var(--ink-2); font: inherit; font-size: 12px; cursor: pointer;
+}
+.fx-sec[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+/* Die Zeile trägt die sichtbare Bezeichnung; das Etikett des Reglers bleibt für Bildschirmleser. */
+.fx-row .slider { margin-bottom: 4px; }
+.werkstatt .fx-row .slider-num { width: 72px; }
+.fx-row .slider label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.fx-row .slider input[type='range'] { grid-row: 1; grid-column: 1; }
+.kf-lane { position: relative; height: 18px; margin: 2px 7px 0; border-radius: 3px; background: var(--bg); cursor: pointer; touch-action: none; }
+.kf-section { position: absolute; top: 0; bottom: 0; background: rgba(122, 162, 255, 0.32); border-radius: 2px; }
+.kf-playhead { position: absolute; top: -2px; bottom: -2px; width: 1px; margin-left: -0.5px; background: var(--ink); pointer-events: none; }
+.kf-diamond { position: absolute; top: 3px; width: 12px; height: 12px; margin-left: -6px; padding: 0; border: 0; background: transparent; cursor: grab; }
+.kf-diamond::before {
+  content: ''; position: absolute; inset: 2px; transform: rotate(45deg);
+  background: var(--ink-2); border: 1px solid var(--bg); border-radius: 1px;
+}
+.kf-diamond.is-easeIn::before, .kf-diamond.is-easeOut::before, .kf-diamond.is-easeInOut::before { border-radius: 45%; }
+.kf-diamond.is-hold::before { transform: none; inset: 3px; }
+.kf-diamond.is-selected::before { background: var(--accent); }
+.kf-diamond:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 3px; }
+.fx-menu {
+  position: fixed; z-index: 60; min-width: 220px; padding: 4px; background: var(--surface);
+  border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.fx-menu button {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 5px 8px;
+  border: 0; border-radius: 5px; background: transparent; color: var(--ink); font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+}
+.fx-menu button:hover, .fx-menu button:focus { background: var(--surface-2); outline: none; }
+.fx-menu button[aria-checked='true'] span::before { content: '✓ '; }
+.fx-menu kbd { font-size: 12px; color: var(--muted); }

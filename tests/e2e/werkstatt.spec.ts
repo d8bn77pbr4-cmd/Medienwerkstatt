@@ -299,7 +299,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await importAndInsert(page);
     await page.getByRole('button', { name: 'V1 · e2e-clip.webm · 00:00:00:00 bis 00:00:05:00' }).focus();
     await page.keyboard.press('Enter');
-    for (const tab of ['Clip', 'Farbe', 'Sequenz']) {
+    for (const tab of ['Effekteinstellungen', 'Farbe', 'Sequenz']) {
       await page.getByRole('tab', { name: tab }).click();
       const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
       expect(results.violations, `${tab} (${scheme})`).toEqual([]);

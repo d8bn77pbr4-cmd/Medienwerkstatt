@@ -12,7 +12,7 @@ export const COMMAND_IDS = [
   'edit.insert', 'edit.overwrite', 'edit.addEdit', 'edit.rippleTrimPrev', 'edit.rippleTrimNext',
   'edit.rippleDelete', 'edit.lift', 'edit.link', 'edit.dissolve', 'edit.audioFade',
   'timeline.snap', 'timeline.marker', 'zoom.in', 'zoom.out', 'zoom.fit',
-  'history.undo', 'history.redo', 'file.save', 'export.open', 'help.shortcuts', 'media.info',
+  'history.undo', 'history.redo', 'file.save', 'export.open', 'help.shortcuts', 'media.info', 'keyframe.easyEase',
 ] as const;
 export type CommandId = (typeof COMMAND_IDS)[number];
 
@@ -58,7 +58,7 @@ export const KEYMAP: readonly KeyBinding[] = [
   T('edit.rippleTrimPrev', ['q'], 'Q', 'Ripple-Trim bis zum Kopf (Ripple Trim Previous)', 'Ripple Trim Previous Edit to Playhead'),
   T('edit.rippleTrimNext', ['w'], 'W', 'Ripple-Trim ab dem Kopf (Ripple Trim Next)', 'Ripple Trim Next Edit to Playhead'),
   T('edit.rippleDelete', ['backspace', 'delete'], '⇧⌫', 'Ripple-Löschen (Ripple Delete)', 'Ripple Delete', { shift: true }),
-  T('edit.lift', ['backspace', 'delete'], '⌫', 'Löschen ohne Nachrücken (Lift)', 'Clear'),
+  T('edit.lift', ['backspace', 'delete'], '⌫', 'Löschen ohne Nachrücken (Lift); gewählte Keyframes löschen', 'Clear'),
   T('edit.link', ['l'], '⌘L', 'Bild und Ton verknüpfen/lösen (Link)', 'Link/Unlink', { meta: true }),
   T('edit.dissolve', ['d'], '⌘D', 'Überblendung Bild (Cross Dissolve)', 'Apply Video Transition', { meta: true }),
   T('edit.audioFade', ['d'], '⇧⌘D', 'Ton-Blende (Crossfade)', 'Apply Audio Transition', { meta: true, shift: true }),
@@ -73,6 +73,7 @@ export const KEYMAP: readonly KeyBinding[] = [
   T('export.open', ['m'], '⌘M', 'Exportieren (Export)', 'Export Media', { meta: true }),
   T('help.shortcuts', ['/'], '⌘/', 'Tastenkürzel-Übersicht', 'Keyboard Shortcuts', { meta: true, loose: true }),
   T('media.info', ['i'], '⌘I', 'Medien-Info zum gewählten Medium', 'Eigenschaften (Properties)', { meta: true }),
+  T('keyframe.easyEase', ['f9'], 'F9', 'Easy Ease (Ease In/Out) für gewählte Keyframes', 'Easy Ease (After Effects)'),
 ];
 
 export type KeyLike = Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>;
