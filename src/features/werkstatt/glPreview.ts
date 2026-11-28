@@ -1,6 +1,8 @@
 import type { AnimColor } from '../../domain/render/color';
 import { lutData } from '../../domain/render/lut';
 import { renderTitle, type TitleCtx } from '../../domain/render/titles';
+import type { LayerFx } from '../../domain/timeline/resolve';
+import { MASK_GLSL, maskMode } from '../../domain/timeline/transitionStyles';
 import type { ColorParams, TitleParams } from '../../domain/timeline/types';
 
 export type TexSource = HTMLVideoElement | HTMLImageElement;
@@ -10,7 +12,20 @@ export type DrawMotion = { scale: number; rotation: number; dx: number; dy: numb
  * `color` = statische Farbkorrektur (LUT, animierte Parameter neutral), `anim` = animierte Farbe in diesem Bild,
  * `motion` = Bewegung (fehlt = eingepasst wie im Export).
  */
-export type DrawLayer = { source: TexSource; alpha: number; lutKey: string; color: ColorParams | null; anim?: AnimColor | null; motion?: DrawMotion | null };
+export type DrawLayer = {
+  source: TexSource;
+  alpha: number;
+  lutKey: string;
+  color: ColorParams | null;
+  anim?: AnimColor | null;
+  motion?: DrawMotion | null;
+  /** Überblendung mit Maske oder Farbe (Wischen, Kreis, Auflösen, Blende über Schwarz/Weiß). */
+  fx?: LayerFx | null;
+  /** Eigene LUT des Clips (nach der Farbkorrektur), schon geladen. */
+  custom?: PreviewLut | null;
+};
+/** Geladene eigene LUT für die 3D-Textur: `key` ist der Pfad im Projekt (Zwischenspeicher), Daten RGBA8, R am schnellsten. */
+export type PreviewLut = { key: string; size: number; data: Uint8Array; domMin: [number, number, number]; domMax: [number, number, number] };
 export type DrawTitle = { key: string; params: TitleParams; alpha: number };
 export type DrawList = { layers: DrawLayer[]; titles: DrawTitle[] };
 
@@ -36,6 +51,7 @@ const RESTORE_WAIT_MS = 2000;
 
 const LUT_SIZE = 33;
 const LUT_CACHE_MAX = 16;
+const CUSTOM_CACHE_MAX = 6;
 
 const VERT = `#version 300 es
 in vec2 aPos;
@@ -61,10 +77,25 @@ uniform float uAlpha;
 // Animierte Farbe nach der LUT (wie applyAnimColor und die Hald-CLUT im Export): x = 2^Belichtung, y = Kontrastfaktor, z = Sättigungsfaktor.
 uniform bool uAnim;
 uniform vec3 uAnimP;
+// Eigene LUT des Clips (nach Farbkorrektur und animierter Farbe): Größe, Domäne.
+uniform sampler3D uLut2;
+uniform bool uUseLut2;
+uniform float uLut2N;
+uniform vec3 uDomMin;
+uniform vec3 uDomMax;
+// Übergang: Maske (Stil 1 … 7, Fortschritt) im Bildraum des Clips (uFit = Lage des eingepassten Bildes im Bild, uAspect = Breite/Höhe),
+// Farbe (rgb, Anteil) für Blenden über Schwarz/Weiß.
+uniform int uTrMode;
+uniform float uTrP;
+uniform vec4 uFit;
+uniform float uAspect;
+uniform vec4 uDip;
 out vec4 outColor;
+${MASK_GLSL}
 void main() {
   vec4 c = texture(uTex, vUv);
   if (uPremult) { outColor = c * uAlpha; return; }
+  float keep = uTrMode > 0 ? trMask(uTrMode, uTrP, uFit.xy + vUv * uFit.zw, uAspect) : 1.0;
   vec3 rgb = c.rgb;
   if (uUseLut) {
     float n = ${LUT_SIZE}.0;
@@ -75,7 +106,13 @@ void main() {
     float y = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
     rgb = clamp(y + (rgb - y) * uAnimP.z, 0.0, 1.0);
   }
-  outColor = vec4(rgb * uAlpha, uAlpha);
+  if (uUseLut2) {
+    vec3 q = clamp((rgb - uDomMin) / (uDomMax - uDomMin), 0.0, 1.0);
+    rgb = texture(uLut2, q * ((uLut2N - 1.0) / uLut2N) + 0.5 / uLut2N).rgb;
+  }
+  if (uDip.w > 0.0) rgb = mix(rgb, uDip.rgb, uDip.w);
+  float a = uAlpha * keep;
+  outColor = vec4(rgb * a, a);
 }`;
 
 /** Fläche zum Zeichnen der Titel (OffscreenCanvas, sonst verstecktes Canvas). */
@@ -169,13 +206,17 @@ export class GlPreview implements Preview {
   private lost = false;
   private restoreTimer = 0;
   private prog!: WebGLProgram;
-  private u!: Record<'rowX' | 'rowY' | 'tex' | 'lut' | 'useLut' | 'premult' | 'alpha' | 'anim' | 'animP', WebGLUniformLocation | null>;
+  private u!: Record<
+    'rowX' | 'rowY' | 'tex' | 'lut' | 'useLut' | 'premult' | 'alpha' | 'anim' | 'animP' | 'lut2' | 'useLut2' | 'lut2N' | 'domMin' | 'domMax' | 'trMode' | 'trP' | 'fit' | 'aspect' | 'dip',
+    WebGLUniformLocation | null
+  >;
   private rows: Rows = { x0: 0, x1: 0, x2: 0, y0: 0, y1: 0, y2: 0 };
   private vao: WebGLVertexArrayObject | null = null;
   private buf: WebGLBuffer | null = null;
   private srcTex: WebGLTexture | null = null;
   private titleTex = new Map<string, WebGLTexture>();
   private lutTex = new Map<string, WebGLTexture>();
+  private customTex = new Map<string, WebGLTexture>();
   private identityLut: WebGLTexture | null = null;
   private titles = new TitleCache();
   private uploaded = new WeakSet<WebGLTexture>();
@@ -206,6 +247,8 @@ export class GlPreview implements Preview {
     this.u = {
       rowX: loc('uRowX'), rowY: loc('uRowY'), tex: loc('uTex'), lut: loc('uLut'), useLut: loc('uUseLut'),
       premult: loc('uPremult'), alpha: loc('uAlpha'), anim: loc('uAnim'), animP: loc('uAnimP'),
+      lut2: loc('uLut2'), useLut2: loc('uUseLut2'), lut2N: loc('uLut2N'), domMin: loc('uDomMin'), domMax: loc('uDomMax'),
+      trMode: loc('uTrMode'), trP: loc('uTrP'), fit: loc('uFit'), aspect: loc('uAspect'), dip: loc('uDip'),
     };
     this.vao = gl.createVertexArray();
     gl.bindVertexArray(this.vao);
@@ -233,6 +276,7 @@ export class GlPreview implements Preview {
     // Alle GL-Objekte sind weg: Zwischenspeicher verwerfen, LUT- und Titel-Texturen entstehen beim nächsten Zeichnen neu.
     this.titleTex.clear();
     this.lutTex.clear();
+    this.customTex.clear();
     this.uploaded = new WeakSet();
     try {
       this.init();
@@ -289,6 +333,20 @@ export class GlPreview implements Preview {
     return t ?? null;
   }
 
+  private customFor(c: PreviewLut): WebGLTexture | null {
+    let t = this.customTex.get(c.key);
+    if (!t) {
+      if (this.customTex.size >= CUSTOM_CACHE_MAX) {
+        const oldest = this.customTex.keys().next().value as string;
+        this.gl.deleteTexture(this.customTex.get(oldest) ?? null);
+        this.customTex.delete(oldest);
+      }
+      t = this.makeLut(c.data, c.size) ?? undefined;
+      if (t) this.customTex.set(c.key, t);
+    }
+    return t ?? null;
+  }
+
   private quad(rect: { x: number; y: number; w: number; h: number }, motion?: DrawMotion | null): void {
     const { gl, canvas } = this;
     const r = quadRows(rect, canvas.width, canvas.height, motion, this.rows);
@@ -312,6 +370,8 @@ export class GlPreview implements Preview {
     gl.bindVertexArray(this.vao);
     gl.uniform1i(this.u.tex, 0);
     gl.uniform1i(this.u.lut, 1);
+    gl.uniform1i(this.u.lut2, 2);
+    gl.uniform1f(this.u.aspect, W / H);
 
     for (const l of list.layers) {
       const { w, h } = sizeOf(l.source);
@@ -334,7 +394,22 @@ export class GlPreview implements Preview {
       const a = l.anim;
       gl.uniform1i(this.u.anim, a ? 1 : 0);
       if (a) gl.uniform3f(this.u.animP, 2 ** a.exposure, 1 + a.contrast / 100, 1 + a.saturation / 100);
-      this.quad(fitRect(w, h, W, H), l.motion);
+      const custom = l.custom ? this.customFor(l.custom) : null;
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_3D, custom ?? this.identityLut);
+      gl.uniform1i(this.u.useLut2, custom ? 1 : 0);
+      if (l.custom && custom) {
+        gl.uniform1f(this.u.lut2N, l.custom.size);
+        gl.uniform3f(this.u.domMin, ...l.custom.domMin);
+        gl.uniform3f(this.u.domMax, ...l.custom.domMax);
+      }
+      const fx = l.fx;
+      gl.uniform1i(this.u.trMode, fx?.kind === 'mask' ? maskMode(fx.style) : 0);
+      gl.uniform1f(this.u.trP, fx?.kind === 'mask' ? fx.p : 0);
+      gl.uniform4f(this.u.dip, fx?.kind === 'dip' ? fx.color : 0, fx?.kind === 'dip' ? fx.color : 0, fx?.kind === 'dip' ? fx.color : 0, fx?.kind === 'dip' ? fx.amount : 0);
+      const rect = fitRect(w, h, W, H);
+      gl.uniform4f(this.u.fit, rect.x / W, rect.y / H, rect.w / W, rect.h / H);
+      this.quad(rect, l.motion);
     }
 
     for (const t of list.titles) {
@@ -354,6 +429,9 @@ export class GlPreview implements Preview {
       }
       gl.uniform1i(this.u.premult, 1);
       gl.uniform1i(this.u.anim, 0);
+      gl.uniform1i(this.u.trMode, 0);
+      gl.uniform1i(this.u.useLut2, 0);
+      gl.uniform4f(this.u.dip, 0, 0, 0, 0);
       gl.uniform1f(this.u.alpha, t.alpha);
       this.quad({ x: 0, y: 0, w: W, h: H });
     }
@@ -377,13 +455,14 @@ export class GlPreview implements Preview {
     this.canvas.removeEventListener('webglcontextrestored', this.handleRestored);
     const gl = this.gl;
     if (!this.lost) {
-      for (const t of [...this.titleTex.values(), ...this.lutTex.values(), this.srcTex, this.identityLut]) gl.deleteTexture(t);
+      for (const t of [...this.titleTex.values(), ...this.lutTex.values(), ...this.customTex.values(), this.srcTex, this.identityLut]) gl.deleteTexture(t);
       gl.deleteProgram(this.prog);
       gl.deleteBuffer(this.buf);
       gl.deleteVertexArray(this.vao);
     }
     this.titleTex.clear();
     this.lutTex.clear();
+    this.customTex.clear();
     this.titles.clear();
   }
 }

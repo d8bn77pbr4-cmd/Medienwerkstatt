@@ -1,4 +1,4 @@
-import type { AppState, LoadResult, Measurements, MediaItem, Project, Segment, UrlCheck, VersionInfo } from './types';
+import type { AppState, LibraryBackend, LoadResult, Measurements, MediaItem, Project, Segment, UrlCheck, VersionInfo } from './types';
 
 export interface Backend {
   loadState(): Promise<LoadResult<AppState>>;
@@ -20,6 +20,10 @@ export interface Backend {
   createProxy(dir: string, m: MediaItem, onProgress: (p: number) => void): Promise<string>;
   mediaUrl(path: string): string;
   writeFile(dir: string, rel: string, bytes: Uint8Array): Promise<string>;
+  /** Liest `LUTs/<Name>.cube` im Projektordner (Vorschau der eigenen LUT eines Clips); fehlt sie, `null`. */
+  readProjectText(dir: string, rel: string): Promise<string | null>;
+  /** Effekt-Bibliothek: eigene LUTs und Sounds, erzeugte Soundeffekte (Ordner unter dem Projekt-Stamm, in den ffmpeg und Import lesen dürfen). */
+  readonly library: LibraryBackend;
   runFfmpeg(args: string[], durationSec: number, onProgress: (p: number) => void): Promise<void>;
   analyze(path: string, segments: Segment[]): Promise<Measurements>;
   extractFrames(path: string, times: number[], maxWidth: number): Promise<string[]>;

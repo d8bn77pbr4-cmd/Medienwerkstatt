@@ -4,6 +4,7 @@ import { newSequence } from '../../src/domain/timeline/sequence';
 import type { Clip, ColorParams, Ease, ExportPresetId, Keyframe, MediaItem, Sequence, TitleParams } from '../../src/domain/timeline/types';
 import { valueAt } from '../../src/domain/timeline/keyframes';
 import { resolveFrame } from '../../src/domain/timeline/resolve';
+import { VIDEO_STYLES, type VideoStyle } from '../../src/domain/timeline/transitionStyles';
 import { evalFfExpr } from './ffexpr';
 import { applyAnimColor, applyColor } from '../../src/domain/render/color';
 import { buildCubeLut } from '../../src/domain/render/lut';
@@ -624,6 +625,8 @@ function walk(args: string[]): string[] {
   return outs;
 }
 
+const styled = (s: Sequence, style: VideoStyle): Sequence => ({ ...s, transitions: s.transitions.map((t) => ({ ...t, style })) });
+
 describe('Export-Argumente gegen die gemeinsame Positivliste', () => {
   const cases: [string, Sequence, MediaItem[], Parameters<typeof getPreset>[0], Parameters<typeof buildExport>[5]][] = [
     ['Fixture h264', fixtureSeq(), [mkMedia('m')], 'social169', { h264Encoder: 'libx264' }],
@@ -635,6 +638,11 @@ describe('Export-Argumente gegen die gemeinsame Positivliste', () => {
     ['Keyframes: Bewegung, Deckkraft, Farbe, Lautstärke', keyedSeq(), [mkMedia('m')], 'social916', { h264Encoder: 'libx264' }],
     ['Keyframes in HDR mit ProRes', keyedSeq(), [mkMedia('m', { hdr: true })], 'prores', { h264Encoder: 'libx264' }],
   ];
+  for (const style of VIDEO_STYLES) {
+    cases.push([`Übergang ${style}`, styled(fixtureSeq(), style), [mkMedia('m')], 'social169', { h264Encoder: 'libx264' }]);
+    cases.push([`Übergang ${style} mit Keyframes`, styled(keyedSeq(), style), [mkMedia('m')], 'social169', { h264Encoder: 'libx264' }]);
+  }
+  cases.push(['eigene LUT', { ...fixtureSeq(), clips: fixtureSeq().clips.map((c) => (c.id === 'b' ? { ...c, customLut: { name: 'x', path: 'LUTs/x.cube' } } : c)) }, [mkMedia('m')], 'social169', { h264Encoder: 'libx264' }]);
   for (const [name, s, m, p, o] of cases) {
     it(name, () => {
       const { args } = build(s, m, p, o);

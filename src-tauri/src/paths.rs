@@ -3,8 +3,14 @@
 use crate::error::{CmdError, CmdResult};
 use std::path::{Component, Path, PathBuf};
 
-/// Unterordner eines Projekts.
-pub const PROJECT_SUBDIRS: [&str; 5] = ["Medien", "Proxies", "Cache", "Export", "Recherche"];
+/// Unterordner eines Projekts (`LUTs` nimmt eigene 3D-LUTs auf, die das Projekt benutzt).
+pub const PROJECT_SUBDIRS: [&str; 6] =
+    ["Medien", "Proxies", "Cache", "Export", "Recherche", "LUTs"];
+
+/// Ordner der Effekt-Bibliothek unter dem Projekt-Stamm (eigene LUTs und Sounds, erzeugte Soundeffekte). Kein Projektname.
+pub const LIBRARY_DIR: &str = "Effekte-Bibliothek";
+/// Größte Textdatei, die Bibliothek und Projekt für Vorschau und Prüfung liefern (65³ Zeilen einer LUT ≈ 8 MB).
+pub const MAX_TEXT_BYTES: u64 = 32 * 1024 * 1024;
 
 fn has_parent_component(p: &Path) -> bool {
     p.components().any(|c| matches!(c, Component::ParentDir))
@@ -13,6 +19,7 @@ fn has_parent_component(p: &Path) -> bool {
 /// Projektordnername: ein Name, kein Pfad (`/`, `\`, `..`, führender Punkt, NUL verboten).
 pub fn validate_folder(folder: &str) -> CmdResult<()> {
     if folder.is_empty()
+        || folder == LIBRARY_DIR
         || folder.contains(['/', '\\', '\0'])
         || folder.contains("..")
         || folder.starts_with('.')
@@ -31,6 +38,45 @@ pub fn validate_rel(rel: &str) -> CmdResult<PathBuf> {
         return Err(CmdError::invalid_path(format!("Ungültiger Pfad: {rel}")));
     }
     Ok(p.to_path_buf())
+}
+
+/// Pfad in der Effekt-Bibliothek: `index.json` oder `Sounds/<Datei>` bzw. `LUTs/<Datei>` (genau eine Ebene, keine Steuer-
+/// oder Pfadzeichen im Namen).
+pub fn validate_library_rel(rel: &str) -> CmdResult<PathBuf> {
+    let p = validate_rel(rel)?;
+    let parts: Vec<&str> = rel.split('/').collect();
+    let plain = |n: &str| {
+        !n.is_empty()
+            && !n.starts_with('.')
+            && !n.contains(['\\', '\0', ':'])
+            && !n.chars().any(char::is_control)
+    };
+    let ok = match parts.as_slice() {
+        ["index.json"] => true,
+        [dir, name] => matches!(*dir, "Sounds" | "LUTs") && plain(name),
+        _ => false,
+    };
+    if !ok {
+        return Err(CmdError::invalid_path(format!(
+            "Ungültiger Bibliothekspfad: {rel}"
+        )));
+    }
+    Ok(p)
+}
+
+/// Pfad einer LUT im Projekt: genau `LUTs/<Name>.cube`.
+pub fn validate_project_lut_rel(rel: &str) -> CmdResult<PathBuf> {
+    let p = validate_rel(rel)?;
+    let parts: Vec<&str> = rel.split('/').collect();
+    let ok = matches!(parts.as_slice(), ["LUTs", name]
+        if name.to_ascii_lowercase().ends_with(".cube")
+            && !name.starts_with('.')
+            && !name.contains(['\\', '\0', ':'])
+            && !name.chars().any(char::is_control));
+    if !ok {
+        return Err(CmdError::invalid_path(format!("Keine Projekt-LUT: {rel}")));
+    }
+    Ok(p)
 }
 
 /// Einfache Kennung (Dateiname ohne Endung): Buchstaben, Ziffern, `-`, `_`.
@@ -184,14 +230,111 @@ pub fn filter_names(graph: &str) -> Option<Vec<String>> {
     Some(names)
 }
 
-/// Prüft jeden Filter eines Graphen gegen die Positivliste.
-fn check_graph(graph: &str) -> CmdResult<()> {
+/// Wert nach `\` entschützen (eine Ebene) und an unmaskierten `seps` trennen; Text in '…' bleibt unberührt.
+fn split_unescaped(s: &str, seps: &[char]) -> Vec<String> {
+    let mut parts = vec![String::new()];
+    let mut quoted = false;
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        let cur = parts.last_mut().expect("nie leer");
+        if quoted {
+            if c == '\'' {
+                quoted = false;
+            } else {
+                cur.push(c);
+            }
+        } else if c == '\\' {
+            if let Some(n) = chars.next() {
+                cur.push(n);
+            }
+        } else if c == '\'' {
+            quoted = true;
+        } else if seps.contains(&c) {
+            parts.push(String::new());
+        } else {
+            cur.push(c);
+        }
+    }
+    parts
+}
+
+/// Dateipfade der `lut3d`-Filter eines Graphen (`file=…` oder erste Angabe ohne Namen), entschützt wie in ffmpeg:
+/// erst die Ebene des Filtergraphen (`\`, `'`; Ende bei `,`, `;`, `[`), dann die der Filteroptionen (Trenner `:`).
+pub fn lut3d_files(graph: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = graph;
+    while let Some(i) = rest.find("lut3d=") {
+        let after = &rest[i + "lut3d=".len()..];
+        // Ende des Filters: erstes `,`/`;`/`[` außerhalb von '…' und nach `\`.
+        let mut end = after.len();
+        let mut quoted = false;
+        let mut esc = false;
+        for (k, c) in after.char_indices() {
+            if esc {
+                esc = false;
+            } else if c == '\\' {
+                esc = true;
+            } else if c == '\'' {
+                quoted = !quoted;
+            } else if !quoted && matches!(c, ',' | ';' | '[') {
+                end = k;
+                break;
+            }
+        }
+        let args = &after[..end];
+        // Graph-Ebene entschützen, dann die Optionen an `:` trennen.
+        let opts = split_unescaped_graph(args);
+        for (n, o) in split_unescaped(&opts, &[':']).iter().enumerate() {
+            let (key, val) = match o.split_once('=') {
+                Some((k, v)) => (k, v),
+                None if n == 0 => ("file", o.as_str()),
+                None => continue,
+            };
+            if key == "file" {
+                out.push(val.to_string());
+            }
+        }
+        rest = &after[end..];
+    }
+    out
+}
+
+/// Graph-Ebene: `\x` → `x` (Anführungszeichen ohne Wirkung für die Options-Ebene erhalten).
+fn split_unescaped_graph(args: &str) -> String {
+    let mut out = String::new();
+    let mut chars = args.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(n) = chars.next() {
+                out.push(n);
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Prüft jeden Filter eines Graphen gegen die Positivliste und jede `lut3d`-Datei auf einen `.cube`-Pfad unter den Wurzeln.
+fn check_graph(roots: &[PathBuf], graph: &str) -> CmdResult<()> {
     let names = filter_names(graph)
         .ok_or_else(|| args_error(format!("Filtergraph nicht lesbar: {graph}")))?;
-    match names.iter().find(|n| !ffmpeg_filters().contains(n)) {
-        Some(bad) => Err(args_error(format!("Filter nicht erlaubt: {bad}"))),
-        None => Ok(()),
+    if let Some(bad) = names.iter().find(|n| !ffmpeg_filters().contains(n)) {
+        return Err(args_error(format!("Filter nicht erlaubt: {bad}")));
     }
+    for f in lut3d_files(graph) {
+        let p = Path::new(&f);
+        let cube = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("cube"));
+        if !cube || !roots.iter().any(|r| is_within(r, p)) {
+            return Err(CmdError::invalid_path(format!(
+                "LUT außerhalb der Arbeitsordner: {f}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Optionen, deren Wert ein Filtergraph ist.
@@ -237,11 +380,11 @@ pub fn validate_ffmpeg_args(roots: &[PathBuf], args: &[String]) -> CmdResult<()>
             } else if base == "i" {
                 // Eine `-f lavfi`-Eingabe ist ein Filtergraph (z. B. `color=…`, `anullsrc=…`).
                 if lavfi {
-                    check_graph(value.map(String::as_str).unwrap_or_default())?;
+                    check_graph(roots, value.map(String::as_str).unwrap_or_default())?;
                 }
                 lavfi = false;
             } else if GRAPH_OPTIONS.contains(&base) {
-                check_graph(value.map(String::as_str).unwrap_or_default())?;
+                check_graph(roots, value.map(String::as_str).unwrap_or_default())?;
             }
             i += 2;
         } else {
@@ -631,6 +774,82 @@ mod tests {
             OUT,
         ]);
         validate_ffmpeg_args(&roots(), &a).unwrap();
+    }
+
+    #[test]
+    fn lut3d_files_follow_ffmpeg_escaping() {
+        assert_eq!(
+            lut3d_files("[0:v]lut3d=file=/a/b.cube,scale=2:2[v]"),
+            ["/a/b.cube"]
+        );
+        // erste Angabe ohne Namen, danach Optionen
+        assert_eq!(
+            lut3d_files("lut3d=/a/b.cube:interp=tetrahedral"),
+            ["/a/b.cube"]
+        );
+        // zweistufig maskiert wie `escapeFilterPath` (TypeScript): `:` → `\\:`, `,` → `\,`
+        assert_eq!(
+            lut3d_files(r"[x]lut3d=file=/a b/c\\:d\,e.cube,null[y];[y]lut3d=file=/z.cube[o]"),
+            ["/a b/c:d,e.cube", "/z.cube"]
+        );
+        assert!(lut3d_files("scale=2:2,fade=t=in").is_empty());
+    }
+
+    #[test]
+    fn lut3d_paths_must_be_cube_files_under_the_roots() {
+        let ok = "[0:v]lut3d=file=/Users/x/Movies/Medienwerkstatt/A01_X/LUTs/Warm.cube[v]";
+        let a = |g: &str| args(&["-i", "a", "-filter_complex", g, "-map", "[v]", OUT]);
+        assert!(validate_ffmpeg_args(&roots(), &a(ok)).is_ok());
+        for bad in [
+            "[0:v]lut3d=file=/etc/passwd.cube[v]",
+            "[0:v]lut3d=file=/Users/x/Movies/Medienwerkstatt/A01_X/Medien/a.mov[v]",
+            "[0:v]lut3d=file=../LUTs/a.cube[v]",
+            "[0:v]lut3d=file=/Users/x/Movies/Medienwerkstatt/../x/a.cube[v]",
+            "[0:v]lut3d=/tmp/a.cube[v]",
+        ] {
+            assert_eq!(code_args(&a(bad)), "invalid_path", "{bad}");
+        }
+    }
+
+    fn code_args(a: &[String]) -> &'static str {
+        validate_ffmpeg_args(&roots(), a).unwrap_err().code
+    }
+
+    #[test]
+    fn library_and_project_lut_paths_are_narrow() {
+        for ok in ["index.json", "Sounds/Whoosh.wav", "LUTs/Mein Look (2).cube"] {
+            assert!(validate_library_rel(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "",
+            "../x",
+            "/abs",
+            "Sounds",
+            "Sounds/a/b.wav",
+            "Other/a.wav",
+            "Sounds/.hidden",
+            "Sounds/a:b.wav",
+            "Sounds/a\\b.wav",
+            "index.json/x",
+            "Sounds/..",
+        ] {
+            assert!(validate_library_rel(bad).is_err(), "{bad}");
+        }
+        assert!(validate_project_lut_rel("LUTs/Warm.cube").is_ok());
+        assert!(validate_project_lut_rel("LUTs/WARM.CUBE").is_ok());
+        for bad in [
+            "LUTs/a.txt",
+            "Medien/a.cube",
+            "LUTs/../a.cube",
+            "LUTs/x/a.cube",
+            "a.cube",
+            "/LUTs/a.cube",
+            "LUTs/.a.cube",
+        ] {
+            assert!(validate_project_lut_rel(bad).is_err(), "{bad}");
+        }
+        assert!(validate_folder(LIBRARY_DIR).is_err());
+        assert_eq!(PROJECT_SUBDIRS.len(), 6);
     }
 
     #[test]

@@ -29,7 +29,7 @@ describe('resolveFrame – Bild', () => {
   it('ein Clip: Quellzeit = sourceIn + Abstand zum Start', () => {
     const s = seqOf([mkClip('a', 'V1', 10, 50, { sourceIn: 2 })]);
     const r = resolveFrame(s, MEDIA, 35);
-    expect(r.layers).toEqual([{ clipId: 'a', mediaId: 'm', sourceTime: 3, alpha: 1, lutKey: 'none', motion: null, anim: null }]);
+    expect(r.layers).toEqual([{ clipId: 'a', mediaId: 'm', sourceTime: 3, alpha: 1, lutKey: 'none', motion: null, anim: null, fx: null, customLut: null }]);
     expect(resolveFrame(s, MEDIA, 9).layers).toEqual([]);
     expect(resolveFrame(s, MEDIA, 60).layers).toEqual([]);
   });

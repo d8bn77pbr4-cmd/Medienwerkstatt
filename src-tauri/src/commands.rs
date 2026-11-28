@@ -39,6 +39,12 @@ fn cache_root(app: &AppHandle) -> CmdResult<PathBuf> {
     Ok(app.path().cache_dir()?.join("Medienwerkstatt"))
 }
 
+/// Effekt-Bibliothek (eigene LUTs und Sounds, erzeugte Soundeffekte) unter dem Projekt-Stamm: ffmpeg und die
+/// Importe dürfen dort lesen, ohne dass die Pfadprüfung gelockert wird.
+fn library_root(app: &AppHandle) -> CmdResult<PathBuf> {
+    Ok(projects_root(app)?.join(paths::LIBRARY_DIR))
+}
+
 fn state_path(app: &AppHandle) -> CmdResult<PathBuf> {
     Ok(app
         .path()
@@ -304,6 +310,182 @@ pub async fn pick_media_files(app: AppHandle) -> CmdResult<Vec<String>> {
             .collect()
     })
     .await
+}
+
+// ---------- Effekt-Bibliothek ----------
+
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum LibraryKind {
+    Lut,
+    Sound,
+}
+
+impl LibraryKind {
+    fn dir(self) -> &'static str {
+        match self {
+            LibraryKind::Lut => "LUTs",
+            LibraryKind::Sound => "Sounds",
+        }
+    }
+    fn extensions(self) -> &'static [&'static str] {
+        match self {
+            LibraryKind::Lut => &["cube"],
+            LibraryKind::Sound => &["wav", "mp3", "m4a"],
+        }
+    }
+    fn accepts(self, p: &Path) -> bool {
+        p.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| self.extensions().contains(&e.to_ascii_lowercase().as_str()))
+    }
+}
+
+#[derive(Serialize)]
+pub struct LibraryFile {
+    rel: String,
+    path: String,
+    name: String,
+}
+
+/// Auswahldialog für eine LUT (`.cube`) oder einen Sound (`.wav`, `.mp3`, `.m4a`); `None` = abgebrochen.
+#[tauri::command]
+pub async fn pick_library_file(app: AppHandle, kind: LibraryKind) -> CmdResult<Option<String>> {
+    blocking(move || {
+        let (label, exts) = match kind {
+            LibraryKind::Lut => ("3D-LUT (.cube)", kind.extensions()),
+            LibraryKind::Sound => ("Ton (.wav, .mp3, .m4a)", kind.extensions()),
+        };
+        let picked = app
+            .dialog()
+            .file()
+            .add_filter(label, exts)
+            .blocking_pick_file();
+        picked
+            .map(|p| {
+                p.into_path()
+                    .map(|p| path_string(&p))
+                    .map_err(|e| CmdError::io(e.to_string()))
+            })
+            .transpose()
+    })
+    .await
+}
+
+/// Kopiert eine gewählte Datei in die Bibliothek (`LUTs/` bzw. `Sounds/`, freier Name).
+#[tauri::command]
+pub async fn import_library_file(
+    app: AppHandle,
+    kind: LibraryKind,
+    src: String,
+) -> CmdResult<LibraryFile> {
+    let root = library_root(&app)?;
+    blocking(move || {
+        let src = PathBuf::from(&src);
+        if !kind.accepts(&src) || !src.is_file() {
+            return Err(CmdError::invalid_path(format!(
+                "Diese Datei passt nicht: {}",
+                src.display()
+            )));
+        }
+        if fs::metadata(&src)?.len() > paths::MAX_TEXT_BYTES * 8 {
+            return Err(CmdError::invalid_path("Die Datei ist zu groß"));
+        }
+        let file_name = src
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| CmdError::invalid_path(format!("Kein Dateiname: {}", src.display())))?;
+        // Dateiname ohne Pfad- und Filtersonderzeichen (er landet in Pfaden von ffmpeg-Filtern).
+        let clean: String = file_name
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || " _.()-".contains(c) {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let dir = root.join(kind.dir());
+        fs::create_dir_all(&dir)?;
+        let name = paths::unique_name(|n| dir.join(n).exists(), clean.trim_start_matches('.'));
+        let dest = dir.join(&name);
+        fs::copy(&src, &dest)?;
+        Ok(LibraryFile {
+            rel: format!("{}/{name}", kind.dir()),
+            path: path_string(&dest),
+            name,
+        })
+    })
+    .await
+}
+
+/// Schreibt Bytes in die Bibliothek (erzeugte Soundeffekte, Verzeichnisdatei `index.json`).
+#[tauri::command]
+pub async fn write_library_file(app: AppHandle, rel: String, bytes: String) -> CmdResult<String> {
+    let rel = paths::validate_library_rel(&rel)?;
+    let target = library_root(&app)?.join(rel);
+    let data = base64::engine::general_purpose::STANDARD
+        .decode(bytes.as_bytes())
+        .map_err(|e| CmdError::new("parse", format!("Base64: {e}")))?;
+    let written = target.clone();
+    blocking(move || {
+        if let Some(parent) = written.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        write_atomic(&written, &data, 0)?;
+        Ok(())
+    })
+    .await?;
+    Ok(path_string(&target))
+}
+
+/// Liest eine Textdatei der Bibliothek (`index.json`, `LUTs/*.cube`); fehlt sie, kommt `None`.
+#[tauri::command]
+pub async fn read_library_text(app: AppHandle, rel: String) -> CmdResult<Option<String>> {
+    let rel = paths::validate_library_rel(&rel)?;
+    let target = library_root(&app)?.join(rel);
+    blocking(move || read_text_limited(&target)).await
+}
+
+/// Entfernt eine Datei aus der Bibliothek (Dateien, die schon in Projekten liegen, bleiben).
+#[tauri::command]
+pub async fn remove_library_file(app: AppHandle, rel: String) -> CmdResult<()> {
+    let rel = paths::validate_library_rel(&rel)?;
+    let target = library_root(&app)?.join(rel);
+    blocking(move || match fs::remove_file(&target) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    })
+    .await
+}
+
+/// Liest `LUTs/<Name>.cube` im Projektordner (Vorschau der eigenen LUT eines Clips).
+#[tauri::command]
+pub async fn read_project_text(
+    app: AppHandle,
+    dir: String,
+    rel: String,
+) -> CmdResult<Option<String>> {
+    let rel = paths::validate_project_lut_rel(&rel)?;
+    let target = project_dir_checked(&app, &dir)?.join(rel);
+    blocking(move || read_text_limited(&target)).await
+}
+
+fn read_text_limited(target: &Path) -> CmdResult<Option<String>> {
+    match fs::metadata(target) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+        Ok(m) if m.len() > paths::MAX_TEXT_BYTES => {
+            Err(CmdError::invalid_path("Die Datei ist zu groß"))
+        }
+        Ok(_) => {
+            let bytes = fs::read(target)?;
+            String::from_utf8(bytes)
+                .map(Some)
+                .map_err(|_| CmdError::new("parse", "Die Datei ist kein Text"))
+        }
+    }
 }
 
 #[derive(Deserialize, Clone, Copy)]

@@ -85,7 +85,14 @@ export type Clip = {
   motion?: Motion;
   /** Phase 2: Keyframes je Parameter, nach `t` sortiert, `t` eindeutig (ältere Projekte: fehlt = keine). */
   keyframes?: Partial<Record<AnimParam, Keyframe[]>>;
+  /**
+   * Phase 2: eigene 3D-LUT (`.cube`), nach der Farbkorrektur angewendet. `path` liegt relativ zum Projektordner
+   * (`LUTs/<Name>.cube`), damit ein verschobenes Projekt weiter funktioniert; `name` ist die Anzeige.
+   */
+  customLut?: CustomLut;
 };
+
+export type CustomLut = { name: string; path: string };
 
 export type Track = {
   id: TrackId;
@@ -102,6 +109,11 @@ export type Transition = {
   rightClipId: string;
   duration: Frames;
   kind: 'dissolve' | 'audioFade';
+  /**
+   * Phase 2: Stil einer Video-Überblendung (siehe `transitionStyles.ts`). Fehlt = Kreuzblende, so laden ältere Projekte
+   * unverändert. (`kind` unterscheidet Bild- und Ton-Blende, deshalb heißt das Feld `style`.)
+   */
+  style?: import('./transitionStyles').VideoStyle;
 };
 
 export type Sequence = {

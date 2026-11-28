@@ -2,6 +2,7 @@ import type { Backend } from '../backend/Backend';
 import type { Assignment, Deliverable } from '../domain/assignments/types';
 import { fileNameFor } from '../domain/assignments/naming';
 import { buildExport, exportRange, exportSize, type ExportAssets } from '../domain/render/filtergraph';
+import { CubeError, isProjectLutPath, parseCube } from '../domain/render/cube';
 import { buildCubeLut } from '../domain/render/lut';
 import { getPreset } from '../domain/render/presets';
 import { renderTitle, type TitleCtx } from '../domain/render/titles';
@@ -110,6 +111,22 @@ export async function exportDeliverable(
     }
     assets.lutPathByClipId[c.id] = path;
   }
+  // Eigene LUTs (`LUTs/<Name>.cube` im Projekt): Pfad und Inhalt prüfen, bevor ffmpeg sie liest.
+  const customLuts: Record<string, string> = {};
+  for (const c of seq.clips) {
+    if (c.kind !== 'media' || !c.customLut || !videoTracks.has(c.trackId)) continue;
+    const { name, path } = c.customLut;
+    if (!isProjectLutPath(path)) throw new Error(`Die LUT „${name}“ hat keinen gültigen Pfad im Projekt.`);
+    const text = await backend.readProjectText(dir, path);
+    if (text === null) throw new Error(`Die LUT „${name}“ fehlt im Projektordner (${path}). Entferne sie am Clip oder wende sie neu an.`);
+    try {
+      parseCube(text);
+    } catch (e) {
+      throw new Error(`Die LUT „${name}“ ist unbrauchbar: ${e instanceof CubeError ? e.message : String(e)}`);
+    }
+    customLuts[c.id] = `${dir}/${path}`;
+  }
+  assets.customLutPathByClipId = customLuts;
   const render = deps.renderTitlePng ?? renderTitlePngDefault;
   const pngs = new Map<string, string>();
   for (const c of seq.clips) {

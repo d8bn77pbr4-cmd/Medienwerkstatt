@@ -1,6 +1,6 @@
 import type { Backend } from './Backend';
 import { isValidState } from './schema';
-import type { AppState, LoadResult, Measurements, MediaItem, Project, Segment, UrlCheck, VersionInfo } from './types';
+import type { AppState, LibraryBackend, LibraryFile, LibraryKind, LoadResult, Measurements, MediaItem, Project, Segment, UrlCheck, VersionInfo } from './types';
 import { uuid } from '../domain/uuid';
 
 /**
@@ -23,6 +23,18 @@ function webmPlayable(): boolean {
   }
 }
 const FRAME_FIXTURE = '/fixtures/frame.png';
+/** Testdateien für „LUT importieren …“ und „Sound importieren …“ (Auswahldialog im Mock-Modus). */
+const LUT_FIXTURE = '/fixtures/e2e-look.cube';
+const SOUND_FIXTURE = '/fixtures/e2e-ton.wav';
+const LIBRARY_INDEX_KEY = 'mw-library-index';
+const baseName = (p: string): string => p.split('/').pop() || p;
+/** Dauer einer WAV-Datei (PCM) aus dem Kopf; sonst 1 s. */
+function wavSeconds(b: Uint8Array): number {
+  if (b.length < 44) return 1;
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const rate = v.getUint32(28, true);
+  return rate > 0 ? v.getUint32(40, true) / rate : 1;
+}
 /** `?dnd=zeiger`: Ziehen in der Seite wie im Tauri-Fenster über Zeiger-Ereignisse statt HTML5 (zum Testen beider Wege). */
 function dragModeFromUrl(): 'html5' | 'pointer' {
   try {
@@ -157,6 +169,9 @@ export class MockBackend implements Backend {
   private linksOffline = linksOfflineFromUrl();
   private withImage = withImageFromUrl();
   readonly inPageDrag = dragModeFromUrl();
+  /** Dateien, die `writeFile`, die Bibliothek und der Import im Speicher ablegen (Pfad → Bytes). */
+  private files = new Map<string, Uint8Array>();
+  private blobUrls = new Map<string, string>();
 
   setMeasurement(m: MockMeasurement): void {
     this.messung = m;
@@ -238,6 +253,10 @@ export class MockBackend implements Backend {
       if (/\.(png|jpe?g)$/i.test(path)) {
         return { ...base, kind: 'image', durationSec: 0, width: 64, height: 36, fps: null, hasAudio: false, videoCodec: 'png', audioCodec: null, container: 'png_pipe' };
       }
+      if (/\.(wav|mp3|m4a)$/i.test(path)) {
+        const bytes = this.files.get(path);
+        return { ...base, kind: 'audio', durationSec: bytes ? wavSeconds(bytes) : 1, width: 0, height: 0, fps: null, hasAudio: true, videoCodec: null, audioCodec: 'pcm_s16le', container: 'wav' };
+      }
       return { ...base, kind: 'video', durationSec: 5, width: 1280, height: 720, fps: 25, hasAudio: true, videoCodec: 'vp9', audioCodec: 'opus', container: 'matroska,webm' };
     });
   }
@@ -252,11 +271,54 @@ export class MockBackend implements Backend {
     // Pfade unter /fixtures/ (Testmedien des Vite-Dev-Servers) bleiben unverändert, außer die
     // E2E-WebM-Clips in Browsern ohne VP9/Opus (WebKit): dort ihre MP4-Zwillinge.
     if (/^\/fixtures\/e2e-clip2?\.webm$/.test(path) && !webmPlayable()) return path.replace(/\.webm$/, '.mp4');
+    // Im Speicher abgelegte Töne (erzeugte Soundeffekte) als Blob, damit die Vorschau sie wirklich abspielen kann.
+    const bytes = this.files.get(path);
+    if (bytes && /\.wav$/i.test(path)) {
+      let url = this.blobUrls.get(path);
+      if (!url) {
+        url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'audio/wav' }));
+        this.blobUrls.set(path, url);
+      }
+      return url;
+    }
     return path;
   }
-  async writeFile(dir: string, rel: string): Promise<string> {
-    return `${dir}/${rel}`;
+  async writeFile(dir: string, rel: string, bytes?: Uint8Array): Promise<string> {
+    const path = `${dir}/${rel}`;
+    if (bytes) this.files.set(path, bytes);
+    return path;
   }
+  async readProjectText(dir: string, rel: string): Promise<string | null> {
+    const bytes = this.files.get(`${dir}/${rel}`);
+    return bytes ? new TextDecoder().decode(bytes) : null;
+  }
+  readonly library: LibraryBackend = {
+    pick: async (kind: LibraryKind): Promise<string | null> => (kind === 'lut' ? LUT_FIXTURE : SOUND_FIXTURE),
+    importFile: async (kind: LibraryKind, src: string): Promise<LibraryFile> => {
+      const dir = kind === 'lut' ? 'LUTs' : 'Sounds';
+      let name = baseName(src);
+      const rel = (n: string) => `${dir}/${n}`;
+      for (let i = 2; this.files.has(`/mock/Bibliothek/${rel(name)}`); i++) name = baseName(src).replace(/(\.[^.]*)?$/, ` (${i})$1`);
+      const bytes = new Uint8Array(await (await fetch(src)).arrayBuffer());
+      const path = `/mock/Bibliothek/${rel(name)}`;
+      this.files.set(path, bytes);
+      return { rel: rel(name), path, name };
+    },
+    write: async (rel: string, bytes: Uint8Array): Promise<string> => {
+      const path = `/mock/Bibliothek/${rel}`;
+      this.files.set(path, bytes);
+      if (rel === 'index.json') writeItem(LIBRARY_INDEX_KEY, new TextDecoder().decode(bytes));
+      return path;
+    },
+    readText: async (rel: string): Promise<string | null> => {
+      if (rel === 'index.json') return readItem(LIBRARY_INDEX_KEY);
+      const bytes = this.files.get(`/mock/Bibliothek/${rel}`);
+      return bytes ? new TextDecoder().decode(bytes) : null;
+    },
+    remove: async (rel: string): Promise<void> => {
+      this.files.delete(`/mock/Bibliothek/${rel}`);
+    },
+  };
   async runFfmpeg(_args: string[], _durationSec: number, onProgress: (p: number) => void): Promise<void> {
     for (const p of EXPORT_STEPS) {
       await new Promise((r) => setTimeout(r, EXPORT_STEP_MS));

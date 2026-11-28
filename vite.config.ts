@@ -4,7 +4,7 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const FIXTURE_DIRS = [path.resolve(__dirname, 'tests/fixtures/media'), path.resolve(__dirname, 'tests/fixtures/images')];
-const TYPES: Record<string, string> = { '.png': 'image/png', '.webm': 'video/webm', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.wav': 'audio/wav' };
+const TYPES: Record<string, string> = { '.png': 'image/png', '.webm': 'video/webm', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.wav': 'audio/wav', '.cube': 'text/plain' };
 
 /** Nur Entwicklungsserver: stellt `tests/fixtures/media/` und `tests/fixtures/images/` unter `/fixtures/` bereit (mit Range-Anfragen für Videos). */
 function fixtures(): Plugin {

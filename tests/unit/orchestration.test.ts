@@ -193,6 +193,30 @@ describe('Export: Momentaufnahme, veraltet, Fehler', () => {
     expect(graphs.map((g) => g.includes('alimiter=limit=0.79:level=false'))).toEqual([true, false, true]);
   });
 
+  it('Eigene LUT: Pfad im Projekt, Inhalt geprüft, im Filtergraphen nach der Farbkorrektur; sonst klare Fehler', async () => {
+    const withLut = (path: string): { project: Project; seq: Sequence } => {
+      const seq = seqOf('s1', [clip('c1', 0, 125, { customLut: { name: 'Mein Look', path } })]);
+      return { seq, project: { version: 1, assignmentId: seedA.id, media: [media], sequences: [seq], activeSequenceId: 's1', exports: [] } };
+    };
+    const cube = 'LUT_3D_SIZE 2\n' + ['0 0 0', '1 0 0', '0 1 0', '1 1 0', '0 0 1', '1 0 1', '0 1 1', '1 1 1'].join('\n') + '\n';
+    const graphs: string[] = [];
+    const backend = (files: Record<string, string>) =>
+      ({
+        writeFile: async (d: string, r: string) => `${d}/${r}`,
+        readProjectText: async (_d: string, r: string) => files[r] ?? null,
+        runFfmpeg: async (args: string[]) => void graphs.push(args[args.indexOf('-filter_complex') + 1]),
+      }) as unknown as MockBackend;
+    const run = (path: string, files: Record<string, string>) => {
+      const { project, seq } = withLut(path);
+      return exportDeliverable(project, seq, seedA.deliverables[0], 'social169', { backend: backend(files), dir: '/p', assignment: seedA, now: () => 1, h264Encoder: 'libx264' });
+    };
+    await run('LUTs/Mein Look.cube', { 'LUTs/Mein Look.cube': cube });
+    expect(graphs[0]).toContain('lut3d=file=/p/LUTs/Mein Look.cube');
+    await expect(run('../x/evil.cube', {})).rejects.toThrow(/keinen gültigen Pfad/);
+    await expect(run('LUTs/fehlt.cube', {})).rejects.toThrow(/fehlt im Projektordner/);
+    await expect(run('LUTs/kaputt.cube', { 'LUTs/kaputt.cube': 'LUT_3D_SIZE 2\n1 2\n' })).rejects.toThrow(/unbrauchbar/);
+  });
+
   it('Ausnahmen (Bild-Clip) landen exportbezogen verschoben und beschnitten in der Momentaufnahme', async () => {
     const img: MediaItem = { ...media, id: 'img', kind: 'image', fps: null, hasAudio: false };
     const seq = seqOf('s1', [clip('c1', 0, 100), clip('i1', 100, 100, { mediaId: 'img' })], { inPoint: 50, outPoint: 150 });

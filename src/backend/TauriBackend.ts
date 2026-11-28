@@ -2,7 +2,7 @@ import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { Backend } from './Backend';
 import { isValidState } from './schema';
-import type { AppState, LoadResult, Measurements, MediaItem, Project, Segment, UrlCheck, VersionInfo } from './types';
+import type { AppState, LibraryBackend, LibraryFile, LibraryKind, LoadResult, Measurements, MediaItem, Project, Segment, UrlCheck, VersionInfo } from './types';
 import { uuid } from '../domain/uuid';
 
 /** Fehler eines Tauri-Befehls: `code` ist einer von tool_missing, tool_failed, io, parse, invalid_key, rate_limited, offline, invalid_path. */
@@ -97,6 +97,16 @@ export class TauriBackend implements Backend {
   writeFile(dir: string, rel: string, bytes: Uint8Array): Promise<string> {
     return call('write_file', { dir, rel, bytes: toBase64(bytes) });
   }
+  readProjectText(dir: string, rel: string): Promise<string | null> {
+    return call('read_project_text', { dir, rel });
+  }
+  readonly library: LibraryBackend = {
+    pick: (kind: LibraryKind): Promise<string | null> => call('pick_library_file', { kind }),
+    importFile: (kind: LibraryKind, src: string): Promise<LibraryFile> => call('import_library_file', { kind, src }),
+    write: (rel: string, bytes: Uint8Array): Promise<string> => call('write_library_file', { rel, bytes: toBase64(bytes) }),
+    readText: (rel: string): Promise<string | null> => call('read_library_text', { rel }),
+    remove: (rel: string): Promise<void> => call('remove_library_file', { rel }),
+  };
   runFfmpeg(args: string[], durationSec: number, onProgress: (p: number) => void): Promise<void> {
     return withProgress(onProgress, jobId => call<void>('run_ffmpeg', { args, durationSec, jobId }));
   }

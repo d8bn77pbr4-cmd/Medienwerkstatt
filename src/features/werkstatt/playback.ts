@@ -3,7 +3,7 @@ import { lutColorOf } from '../../domain/timeline/keyframes';
 import { resolveFrame, type ResolvedAudio } from '../../domain/timeline/resolve';
 import { DEFAULT_TRACKS, newSequence } from '../../domain/timeline/sequence';
 import type { Clip, MediaItem, Sequence } from '../../domain/timeline/types';
-import { CanvasPreview, createPreview, IDLE_MS, type DrawList, type Preview, type TexSource } from './glPreview';
+import { CanvasPreview, createPreview, IDLE_MS, type DrawList, type Preview, type PreviewLut, type TexSource } from './glPreview';
 import { assignSlots, Pool } from './pool';
 
 /** Höchstes Abspieltempo (J/K/L: 1, 2, 4, 8). */
@@ -125,6 +125,8 @@ export class PlaybackEngine {
   /** Ein gemeinsamer Summenknoten mit Analyser (Pegelanzeige); alle Clip-Gains laufen hier hinein. */
   private master: { gain: GainNode; analyser: AnalyserNode } | null = null;
   private disposed = false;
+  /** Eigene LUTs der Clips (Pfad im Projekt → geladene Daten oder `null`, solange sie laden); die Werkstatt setzt das. */
+  customLuts: { get(path: string): PreviewLut | null } | null = null;
 
   constructor(
     private backend: Backend,
@@ -442,7 +444,10 @@ export class PlaybackEngine {
       const motion = mo
         ? { scale: mo.scale, rotation: (mo.rotation * Math.PI) / 180, dx: (mo.posX * this.canvas.width) / seq.width, dy: (mo.posY * this.canvas.height) / seq.height }
         : null;
-      list.layers.push({ source: el, alpha: l.alpha, lutKey: l.lutKey, color: clip ? lutColorOf(clip) : null, anim: l.anim, motion });
+      list.layers.push({
+        source: el, alpha: l.alpha, lutKey: l.lutKey, color: clip ? lutColorOf(clip) : null, anim: l.anim, motion, fx: l.fx,
+        custom: l.customLut ? (this.customLuts?.get(l.customLut) ?? null) : null,
+      });
     }
     for (const [key, v] of this.videos.entries()) if (!used.has(key) && v.el instanceof HTMLVideoElement && !v.el.paused) v.el.pause();
     for (const t of r.titles) {

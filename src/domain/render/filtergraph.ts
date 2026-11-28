@@ -1,6 +1,7 @@
 import type { Clip, MediaItem, Sequence } from '../timeline/types';
 import { hasColorAnimation, hasGeometry, isAnimated, staticValue, toFfmpegExpr, type ExprTime } from '../timeline/keyframes';
 import { NO_OVERHANG as NO_EXT, transitionOverhangs, type Overhang } from '../timeline/transitions';
+import { isDipStyle, isMaskStyle, isPushStyle, maskFfExpr, pushDir, transitionWindows, type MaskStyle, type Win } from '../timeline/transitionStyles';
 import type { ExportPreset } from './presets';
 
 export type ExportAssets = {
@@ -8,6 +9,8 @@ export type ExportAssets = {
   lutPathByClipId: Record<string, string>;
   /** Titel-PNG je Titel-Clip, in Ausgabegröße (`exportSize`) gerendert, mit Transparenz. */
   titlePngByClipId: Record<string, string>;
+  /** Eigene LUT je Clip (absoluter Pfad der `.cube`-Datei im Projektordner), angewendet nach der Farbkorrektur. */
+  customLutPathByClipId?: Record<string, string>;
 };
 
 export type ExportOpts = {
@@ -152,78 +155,168 @@ export function buildExport(
   // ---- Bild ----
   let cur = '[0:v]';
   let n = 0;
+  const vext = transitionOverhangs(seq, 'dissolve', byId);
+  const wins = transitionWindows(seq, vext);
+  const fit = `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
+  /** `lut3d` mit maskiertem Pfad (eigene LUT des Clips und Farbkorrektur-LUT). */
+  const lut3d = (path: string) => `lut3d=file=${escapeFilterPath(path)}`;
+  /** Ein Bild-Eingang auf der Sequenz-Zeit: ganze Bilder (`fps` setzt die Zeitbasis auf 1/fps), Anfang als ganze Zahl. */
+  const startFrames = (c: Clip, e: Overhang): number => Math.round(c.start - e.head * fps);
+
   /**
-   * Bildgenau: Der Anfang kommt als ganze Zahl in Bildern (Zeitbasis 1/fps nach `fps`), nicht als gerundete Sekunden durch
-   * `/TB` – `+1.033333/TB` bei 30 fps wurde zu Bild 30 statt 31 abgeschnitten (setpts schneidet Nachkommastellen ab).
+   * Videoübergänge mit anderem Stil als der Kreuzblende (`transitionWindows`), aus Sicht eines Clips:
+   * `pre` = Farb-Blenden (`fade … color=`, in ganzen Bildern, vor `format=yuva420p`), `enable` blendet den eintretenden Clip einer
+   * Blende über Schwarz/Weiß erst ab der Mitte ein, `push` ist der Versatz in Pixeln (Ausdruck in `t`) beim Schieben,
+   * `mask` das Fenster einer Maskenblende (Wischen, Kreis, Auflösen) für den eintretenden Clip.
    */
-  const overlay = (label: string, startFrames: number, chain: string): void => {
-    const next = `[o${++n}]`;
-    const shift = startFrames === 0 ? '' : `+${startFrames}`;
-    g.chains.push(`${label}${chain},setpts=PTS-STARTPTS${shift}[p${n}]`);
-    g.chains.push(`${cur}[p${n}]overlay=eof_action=pass${next}`);
+  type ClipFx = { pre: string[]; enable?: string; push?: string; mask?: Win };
+  const clipFx = (c: Clip, startF: number): ClipFx => {
+    const w = wins.get(c.id);
+    const fx: ClipFx = { pre: [] };
+    if (!w) return fx;
+    const progress = (win: Win) => `clip((floor(t*${num(fps)}+0.5)-${num(win.from)})/${num(win.d)},0,1)`;
+    if (w.in) {
+      const st = w.in.style;
+      const half = Math.max(1, Math.round(w.in.d / 2));
+      if (isDipStyle(st)) {
+        fx.pre.push(`fade=t=in:s=${half}:n=${half}:color=${st === 'dipWhite' ? 'white' : 'black'}`);
+        fx.enable = `gte(t,${num((startF + half - 0.25) / fps)})`;
+      } else if (isPushStyle(st)) fx.push = `${-pushDir(st) * W}*(1-${progress(w.in)})`;
+      else if (isMaskStyle(st)) fx.mask = w.in;
+    }
+    if (w.out) {
+      const st = w.out.style;
+      if (isDipStyle(st)) {
+        const half = Math.max(1, Math.round(w.out.d / 2));
+        fx.pre.push(`fade=t=out:s=${Math.max(0, Math.round(w.out.from) - startF)}:n=${half}:color=${st === 'dipWhite' ? 'white' : 'black'}`);
+      } else if (isPushStyle(st)) fx.push = `${pushDir(st) * W}*${progress(w.out)}`;
+    }
+    return fx;
+  };
+  /** Wischen, Kreis, Auflösen: Fenster (Bilder 0 … NW) mit Alpha-Maske, danach der Rest unverändert. Beide behalten ihre Zeit. */
+  const maskSplit = (input: string, id: number, win: Win, startF: number): { w: string; b: string } => {
+    const nw = Math.max(1, Math.ceil(win.d));
+    const expr = maskFfExpr(styleMask(win), win, startF, W, H);
+    g.chains.push(`${input}split[sa${id}][sb${id}]`);
+    g.chains.push(`[sa${id}]trim=end_frame=${nw}[w${id}]`);
+    g.chains.push(`[sb${id}]trim=start_frame=${nw}[b${id}]`);
+    g.chains.push(
+      `color=c=white:s=${W}x${H}:r=${num(fps)}:d=${num((nw - 0.5) / fps)},format=gray,geq=lum=${q(expr)},setpts=PTS-STARTPTS${startF === 0 ? '' : `+${startF}`}[m${id}]`,
+    );
+    g.chains.push(`[w${id}][m${id}]alphamerge[x${id}]`);
+    return { w: `[x${id}]`, b: `[b${id}]` };
+  };
+  const styleMask = (win: Win): MaskStyle => win.style as MaskStyle;
+  const overlayOpts = (fx: ClipFx, x?: string): string =>
+    [...(x !== undefined ? [`x=${q(x)}`] : []), ...(fx.enable ? [`enable=${q(fx.enable)}`] : []), ...(x !== undefined ? ['eval=frame'] : []), 'eof_action=pass'].join(':');
+
+  /** Einen vorbereiteten Bildstrom (Zeit steht schon) auf die Grundfläche legen; `chain` ist der Rest bis zum Label. */
+  const stack = (label: string, id: number, fx: ClipFx, startF: number, chain: string): void => {
+    const next = `[o${id}]`;
+    if (fx.mask) {
+      g.chains.push(`${label}${chain},format=yuva420p,setpts=PTS-STARTPTS${startF === 0 ? '' : `+${startF}`}[q${id}]`);
+      const { w, b } = maskSplit(`[q${id}]`, id, fx.mask, startF);
+      g.chains.push(`${cur}${w}overlay=eof_action=pass[oa${id}]`);
+      g.chains.push(`[oa${id}]${b}overlay=eof_action=pass${next}`);
+    } else {
+      g.chains.push(`${label}${chain},setpts=PTS-STARTPTS${startF === 0 ? '' : `+${startF}`}[p${id}]`);
+      g.chains.push(`${cur}[p${id}]overlay=${overlayOpts(fx, fx.push)}${next}`);
+    }
     cur = next;
   };
-  const vext = transitionOverhangs(seq, 'dissolve', byId);
-  const fit = `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
+  const overlay = (label: string, startF: number, chain: string, fx: ClipFx = { pre: [] }): void => stack(label, ++n, fx, startF, chain);
+
   /**
    * Clip mit Keyframes, Bewegung oder Deckkraft. Die Zeit läuft hier ab `setpts` in Sekunden der Sequenz, damit alle
    * Ausdrücke dieselbe Clip-Zeit sehen wie die Vorschau (`floor(t·fps + 0,5) − start`, siehe `toFfmpegExpr`).
    * Farbe: statische LUT (animierte Parameter neutral), dann die Hald-CLUT je Bild. Bewegung/Deckkraft: eingepasst ohne
    * Balken (außen durchsichtig, wie die Vorschau), Deckkraft über den Alphakanal (statisch `lutyuv`, animiert `geq` auf
    * dem Alphakanal), dann `scale` und `rotate` (durchsichtige Füllung) mit `eval=frame` und zuletzt `overlay` mit x/y.
+   * Eine Maskenblende (Wischen, Kreis, Auflösen) wirkt im Bildraum des Clips vor Skalierung und Drehung.
    */
-  const animatedClip = (c: Clip, m: MediaItem, k: number, lut: string | undefined, e: Overhang, start: number, len: number): void => {
+  const animatedClip = (c: Clip, m: MediaItem, k: number, lut: string | undefined, custom: string | undefined, e: Overhang, start: number, len: number, fx: ClipFx, startF: number): void => {
     const id = ++n;
     const time: ExprTime = { tVar: 't', start: c.start, snap: true };
-    const pre = [...(m.hdr ? [HDR_TO_SDR] : []), `fps=${num(fps)}`, `setpts=PTS-STARTPTS+${num(start * fps)}`];
-    if (lut) pre.push(`lut3d=file=${escapeFilterPath(lut)}`);
+    const pre = [...(m.hdr ? [HDR_TO_SDR] : []), `fps=${num(fps)}`, `setpts=PTS-STARTPTS+${startF}`];
+    if (lut) pre.push(lut3d(lut));
+    if (custom && !hasColorAnimation(c)) pre.push(lut3d(custom));
     let head = `[${k}:v]${pre.join(',')}`;
     if (hasColorAnimation(c)) {
       // Bild gepackt (rgb24): haldclut vertauscht in ffmpeg 6.1 bei planarem gbrp die Kanäle; die CLUT darf gbrp sein.
       g.chains.push(`${head},format=rgb24[c${id}]`);
       g.chains.push(`${animColorClut(c, fps, start - 1 / fps, start + len + 1 / fps)}[h${id}]`);
-      head = `[c${id}][h${id}]haldclut=interp=tetrahedral`;
+      head = `[c${id}][h${id}]haldclut=interp=tetrahedral${custom ? `,${lut3d(custom)}` : ''}`;
     }
-    const fade = e.fadeIn > 0 ? [`fade=t=in:st=${num(start)}:d=${num(e.fadeIn)}:alpha=1`] : [];
-    if (!hasGeometry(c)) {
-      g.chains.push(`${head},${fit}${fade.length ? `,format=yuva420p,${fade[0]}` : ''}[p${id}]`);
-      g.chains.push(`${cur}[p${id}]overlay=eof_action=pass[o${id}]`);
-      cur = `[o${id}]`;
-      return;
-    }
+    const styled = !!wins.get(c.id)?.in && !!wins.get(c.id)!.in!.style && wins.get(c.id)!.in!.style !== 'dissolve';
+    const fade = e.fadeIn > 0 && !styled ? [`fade=t=in:st=${num(start)}:d=${num(e.fadeIn)}:alpha=1`] : [];
+    const geometry = hasGeometry(c);
     const kx = W / seq.width;
     const ky = H / seq.height;
-    const parts = [`scale=${W}:${H}:force_original_aspect_ratio=decrease`, 'setsar=1', 'format=yuva420p', ...fade];
-    if (isAnimated(c, 'opacity')) {
-      const o = toFfmpegExpr(c.keyframes!.opacity, fps, 100, 0.01, { ...time, tVar: 'T' });
-      g.chains.push(`${head},${parts.join(',')},split[a${id}][b${id}]`);
-      g.chains.push(`[b${id}]alphaextract,geq=lum=${q(`p(X,Y)*if(eq(X,0),st(0,clip(${o},0,1)),ld(0))+0.5`)}[m${id}]`);
-      head = `[a${id}][m${id}]alphamerge`;
-      parts.length = 0;
-    } else if (staticValue(c, 'opacity') !== 100) {
-      parts.push(`lutyuv=a=val*${num(staticValue(c, 'opacity') / 100)}+0.5`);
+    const first = geometry
+      ? [`scale=${W}:${H}:force_original_aspect_ratio=decrease`, 'setsar=1', ...fx.pre, 'format=yuva420p', ...fade]
+      : [fit, ...fx.pre, ...(fade.length ? ['format=yuva420p', fade[0]] : [])];
+    const px = geometry ? toFfmpegExpr(c.keyframes?.posX, fps, staticValue(c, 'posX'), kx, time) : '0';
+    const py = geometry ? toFfmpegExpr(c.keyframes?.posY, fps, staticValue(c, 'posY'), ky, time) : '0';
+    /** Rest der Kette (Deckkraft, Skalierung, Drehung) bis `[p<id><tag>]`; `tag` trennt die Zweige einer Maskenblende. */
+    const isLabel = (x: string) => /^\[[^\]]+\]$/.test(x);
+    const cat = (h: string, f: string) => (isLabel(h) ? `${h}${f}` : `${h},${f}`);
+    const finish = (from: string, tag: string): string => {
+      const out = `[p${id}${tag}]`;
+      if (!geometry) {
+        g.chains.push(isLabel(from) ? `${from}null${out}` : `${from}${out}`);
+        return out;
+      }
+      const parts: string[] = [];
+      let h = from;
+      if (isAnimated(c, 'opacity')) {
+        const o = toFfmpegExpr(c.keyframes!.opacity, fps, 100, 0.01, { ...time, tVar: 'T' });
+        g.chains.push(cat(h, `split[a${id}${tag}][b${id}${tag}]`));
+        g.chains.push(`[b${id}${tag}]alphaextract,geq=lum=${q(`p(X,Y)*if(eq(X,0),st(0,clip(${o},0,1)),ld(0))+0.5`)}[m${id}${tag}]`);
+        h = `[a${id}${tag}][m${id}${tag}]alphamerge`;
+      } else if (staticValue(c, 'opacity') !== 100) {
+        parts.push(`lutyuv=a=val*${num(staticValue(c, 'opacity') / 100)}+0.5`);
+      }
+      const scaled = isAnimated(c, 'scale') || staticValue(c, 'scale') !== 100;
+      if (scaled) {
+        const sc = toFfmpegExpr(c.keyframes?.scale, fps, staticValue(c, 'scale'), 0.01, time);
+        const dim = (v: 'iw' | 'ih') => q(`max(2,floor(${v}*(${sc})/2+0.5)*2)`);
+        parts.push(`scale=w=${dim('iw')}:h=${dim('ih')}${isAnimated(c, 'scale') ? ':eval=frame' : ''}`);
+      }
+      if (isAnimated(c, 'rotation') || staticValue(c, 'rotation') !== 0) {
+        const d = rotateSize(c, W, H, kx, ky);
+        const a = toFfmpegExpr(c.keyframes?.rotation, fps, staticValue(c, 'rotation'), Math.PI / 180, time);
+        parts.push(`rotate=a=${q(a)}:ow=${d}:oh=${d}:c=none`);
+      }
+      g.chains.push(parts.length ? `${cat(h, parts.join(','))}${out}` : isLabel(h) ? `${h}null${out}` : `${h}${out}`);
+      return out;
+    };
+    const place = (label: string, into: string): string => {
+      const next = `[o${id}${into}]`;
+      if (!geometry) g.chains.push(`${cur}${label}overlay=${overlayOpts(fx, fx.push)}${next}`);
+      else {
+        const push = fx.push ? `+${fx.push}` : '';
+        g.chains.push(`${cur}${label}overlay=x=${q(`(W-w)/2+${px}${push}`)}:y=${q(`(H-h)/2+${py}`)}:eval=frame${fx.enable ? `:enable=${q(fx.enable)}` : ''}:eof_action=pass${next}`);
+      }
+      cur = next;
+      return next;
+    };
+    if (!fx.mask) {
+      place(finish(`${head},${first.join(',')}`, ''), '');
+      // Zwischenmarken tragen die Kennung des Clips (`[o<id>]`), wie bisher.
+      return;
     }
-    const scaled = isAnimated(c, 'scale') || staticValue(c, 'scale') !== 100;
-    if (scaled) {
-      const sc = toFfmpegExpr(c.keyframes?.scale, fps, staticValue(c, 'scale'), 0.01, time);
-      const dim = (v: 'iw' | 'ih') => q(`max(2,floor(${v}*(${sc})/2+0.5)*2)`);
-      parts.push(`scale=w=${dim('iw')}:h=${dim('ih')}${isAnimated(c, 'scale') ? ':eval=frame' : ''}`);
-    }
-    if (isAnimated(c, 'rotation') || staticValue(c, 'rotation') !== 0) {
-      const d = rotateSize(c, W, H, kx, ky);
-      const a = toFfmpegExpr(c.keyframes?.rotation, fps, staticValue(c, 'rotation'), Math.PI / 180, time);
-      parts.push(`rotate=a=${q(a)}:ow=${d}:oh=${d}:c=none`);
-    }
-    const px = toFfmpegExpr(c.keyframes?.posX, fps, staticValue(c, 'posX'), kx, time);
-    const py = toFfmpegExpr(c.keyframes?.posY, fps, staticValue(c, 'posY'), ky, time);
-    g.chains.push(`${head}${parts.length ? `,${parts.join(',')}` : ''}[p${id}]`);
-    g.chains.push(`${cur}[p${id}]overlay=x=${q(`(W-w)/2+${px}`)}:y=${q(`(H-h)/2+${py}`)}:eval=frame:eof_action=pass[o${id}]`);
-    cur = `[o${id}]`;
+    g.chains.push(`${head},${first.join(',')}[q${id}]`);
+    const { w, b } = maskSplit(`[q${id}]`, id, fx.mask, startF);
+    const wl = finish(w, 'w');
+    const bl = finish(b, 'b');
+    place(wl, 'a');
+    place(bl, '');
   };
   for (const { clip: c, media: m } of videoClips(seq, byId)) {
     const e = vext.get(c.id) ?? NO_EXT;
     const start = c.start / fps - e.head;
     const len = c.duration / fps + e.head + e.tail;
+    const startF = startFrames(c, e);
     const path = m.path;
     const k = addInput(
       g,
@@ -232,14 +325,17 @@ export function buildExport(
         : ['-ss', num(Math.max(0, c.sourceIn - e.head)), '-t', num(len), '-i', path],
     );
     const lut = c.color ? assets.lutPathByClipId[c.id] : undefined;
+    const custom = c.customLut ? assets.customLutPathByClipId?.[c.id] : undefined;
+    const fx = clipFx(c, startF);
     if (hasGeometry(c) || hasColorAnimation(c)) {
-      animatedClip(c, m, k, lut, e, start, len);
+      animatedClip(c, m, k, lut, custom, e, start, len, fx, startF);
       continue;
     }
     // lut3d vor scale/pad, damit die Letterbox-Balken nicht mitgegradet werden.
-    const parts = [...(m.hdr ? [HDR_TO_SDR] : []), `fps=${num(fps)}`, ...(lut ? [`lut3d=file=${escapeFilterPath(lut)}`] : []), fit];
-    if (e.fadeIn > 0) parts.push('format=yuva420p', `fade=t=in:st=0:d=${num(e.fadeIn)}:alpha=1`);
-    overlay(`[${k}:v]`, Math.round(start * fps), parts.join(','));
+    const parts = [...(m.hdr ? [HDR_TO_SDR] : []), `fps=${num(fps)}`, ...(lut ? [lut3d(lut)] : []), ...(custom ? [lut3d(custom)] : []), fit, ...fx.pre];
+    const styled = !!wins.get(c.id)?.in;
+    if (e.fadeIn > 0 && !styled) parts.push('format=yuva420p', `fade=t=in:st=0:d=${num(e.fadeIn)}:alpha=1`);
+    overlay(`[${k}:v]`, startF, parts.join(','), fx);
   }
   for (const t of seq.tracks.filter((x) => x.kind === 'video' && !x.muted)) {
     for (const c of seq.clips.filter((x) => x.trackId === t.id && x.kind === 'title').sort((a, b) => a.start - b.start)) {

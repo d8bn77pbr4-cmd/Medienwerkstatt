@@ -81,3 +81,20 @@ export type Measurements = {
   audio: { integratedLufs: number | null; truePeakDbtp: number | null; clippedSamples: number; silences: Interval[] };
   video: { black: Interval[]; freeze: Interval[]; detectedCuts: number[]; segments: SegmentStats[] };
 };
+
+/** Eine Datei in der Effekt-Bibliothek: `rel` relativ zur Bibliothek (`LUTs/…`, `Sounds/…`), `path` absolut, `name` der Dateiname. */
+export type LibraryFile = { rel: string; path: string; name: string };
+export type LibraryKind = 'lut' | 'sound';
+
+export interface LibraryBackend {
+  /** Auswahldialog (`.cube` bzw. `.wav`, `.mp3`, `.m4a`); `null` = abgebrochen. */
+  pick(kind: LibraryKind): Promise<string | null>;
+  /** Kopiert die gewählte Datei in die Bibliothek (freier Name). */
+  importFile(kind: LibraryKind, src: string): Promise<LibraryFile>;
+  /** Schreibt Bytes unter `rel` (`Sounds/…`, `LUTs/…` oder `index.json`) und gibt den absoluten Pfad zurück. */
+  write(rel: string, bytes: Uint8Array): Promise<string>;
+  /** Textdatei der Bibliothek; fehlt sie, `null`. */
+  readText(rel: string): Promise<string | null>;
+  /** Entfernt die Datei aus der Bibliothek (Kopien in Projekten bleiben). */
+  remove(rel: string): Promise<void>;
+}

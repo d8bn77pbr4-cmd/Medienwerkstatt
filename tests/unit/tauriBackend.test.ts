@@ -113,6 +113,25 @@ describe('TauriBackend', () => {
     expect(calls[14].args).toEqual({ key: null });
   });
 
+  it('Effekt-Bibliothek: je Methode ein Befehl, Pfade und Art unverändert', async () => {
+    handler = (cmd) => (cmd === 'import_library_file' ? { rel: 'LUTs/a.cube', path: '/L/LUTs/a.cube', name: 'a.cube' } : cmd === 'read_library_text' ? 'x' : null);
+    const b = new TauriBackend();
+    expect(await b.library.pick('lut')).toBeNull();
+    expect(await b.library.importFile('sound', '/x/a.wav')).toEqual({ rel: 'LUTs/a.cube', path: '/L/LUTs/a.cube', name: 'a.cube' });
+    await b.library.write('Sounds/Whoosh.wav', new Uint8Array([1, 2, 3]));
+    expect(await b.library.readText('index.json')).toBe('x');
+    await b.library.remove('LUTs/a.cube');
+    await b.readProjectText('/p', 'LUTs/a.cube');
+    expect(calls).toEqual([
+      { cmd: 'pick_library_file', args: { kind: 'lut' } },
+      { cmd: 'import_library_file', args: { kind: 'sound', src: '/x/a.wav' } },
+      { cmd: 'write_library_file', args: { rel: 'Sounds/Whoosh.wav', bytes: 'AQID' } },
+      { cmd: 'read_library_text', args: { rel: 'index.json' } },
+      { cmd: 'remove_library_file', args: { rel: 'LUTs/a.cube' } },
+      { cmd: 'read_project_text', args: { dir: '/p', rel: 'LUTs/a.cube' } },
+    ]);
+  });
+
   it('Link-Prüfung: ein Befehl check_urls mit der Liste, Ergebnis unverändert', async () => {
     handler = cmd => (cmd === 'check_urls' ? [{ url: 'https://a.de', result: 'ok' }] : null);
     const b = new TauriBackend();

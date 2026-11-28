@@ -2,9 +2,17 @@ import type { AnimColor } from '../render/color';
 import { COLOR_ANIM_PARAMS, hasColorAnimation, hasGeometry, isAnimated, lutColorOf, paramAt, valueAt } from './keyframes';
 import type { Clip, ColorParams, MediaItem, Sequence } from './types';
 import { NO_OVERHANG, transitionOverhangs } from './transitions';
+import { isDipStyle, isMaskStyle, isPushStyle, progressAt, pushDir, transitionWindows, type ClipWindows, type MaskStyle } from './transitionStyles';
 
 /** Bewegung eines Bildes: Faktor um die Bildmitte, Drehung in Grad (Uhrzeigersinn), Versatz in Pixeln der Sequenz. */
 export type ResolvedMotion = { scale: number; rotation: number; posX: number; posY: number };
+/**
+ * Wirkung einer Überblendung mit anderem Stil als der Kreuzblende auf diesen Bildlayer (Vorschau und Export rechnen gleich):
+ * `mask` = rechtes Bild nur dort, wo `maskValue(style, p, u, v)` 1 ist; `dip` = Farbe (0 schwarz, 1 weiß) zu `amount` ≥ 0 eingemischt.
+ * Schieben steckt in `motion.posX`.
+ */
+export type LayerFx = { kind: 'mask'; style: MaskStyle; p: number } | { kind: 'dip'; color: 0 | 1; amount: number };
+
 /**
  * `alpha` = Überblendung × Deckkraft; `lutKey` gehört zur statischen Farbkorrektur (animierte Parameter neutral),
  * `anim` = animierte Farbe in diesem Bild (sonst `null`), `motion` = Bewegung (Standard: `null`).
@@ -17,6 +25,9 @@ export type ResolvedLayer = {
   lutKey: string;
   motion: ResolvedMotion | null;
   anim: AnimColor | null;
+  fx: LayerFx | null;
+  /** Eigene LUT des Clips (Pfad relativ zum Projektordner), sonst `null`. */
+  customLut: string | null;
 };
 export type ResolvedTitle = { clipId: string; alpha: number };
 export type ResolvedAudio = { clipId: string; mediaId: string; sourceTime: number; gain: number };
@@ -24,6 +35,33 @@ export type ResolvedFrame = { layers: ResolvedLayer[]; titles: ResolvedTitle[]; 
 
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
 const EPS = 1e-9;
+
+/**
+ * Wirkung der Fenster eines Clips bei Bild `frame`: Maske/Farbe (`fx`), Schiebe-Versatz in Pixeln der Sequenz (`pushX`) und –
+ * für den eintretenden Clip – die eigene Deckkraft der Überblendung (`alphaOwn`; sonst gilt die Kreuzblende).
+ * Läuft das Fenster nicht (p = 0 oder 1 am Rand), bleibt der Clip unberührt.
+ */
+function styled(w: ClipWindows, frame: number, seqWidth: number): { fx: LayerFx | null; pushX: number; alphaOwn?: number } {
+  const inP = w.in ? progressAt(w.in, frame) : 1;
+  // Ein Clip mit zwei Fenstern (kurz zwischen zwei Überblendungen): erst das eintretende, danach das austretende.
+  const useIn = !!w.in && (inP < 1 || !w.out);
+  const win = useIn ? w.in : w.out;
+  if (!win) return { fx: null, pushX: 0 };
+  const p = useIn ? inP : progressAt(win, frame);
+  const st = win.style;
+  if (isPushStyle(st)) {
+    const dir = pushDir(st);
+    // Eintretend kommt von der Gegenseite (−dir·(1−p)·Breite), austretend geht in Richtung dir·p·Breite.
+    return useIn ? { fx: null, pushX: -dir * (1 - p) * seqWidth, alphaOwn: 1 } : { fx: null, pushX: dir * p * seqWidth };
+  }
+  if (isDipStyle(st)) {
+    const color = st === 'dipWhite' ? 1 : 0;
+    if (useIn) return { fx: { kind: 'dip', color, amount: 1 - clamp01((p - 0.5) * 2) }, pushX: 0, alphaOwn: p >= 0.5 ? 1 : 0 };
+    return { fx: { kind: 'dip', color, amount: clamp01(p * 2) }, pushX: 0 };
+  }
+  if (isMaskStyle(st) && useIn) return { fx: p < 1 ? { kind: 'mask', style: st, p } : null, pushX: 0, alphaOwn: 1 };
+  return { fx: null, pushX: 0 };
+}
 
 /** Stabiler Schlüssel einer Farbkorrektur (Zwischenspeicher der 3D-LUT in der Vorschau). */
 export function lutKeyOf(c: ColorParams | null): string {
@@ -45,6 +83,7 @@ export function resolveFrame(seq: Sequence, media: Map<string, MediaItem> | Medi
   const fps = seq.fps;
   const vext = transitionOverhangs(seq, 'dissolve', byId);
   const aext = transitionOverhangs(seq, 'audioFade', byId);
+  const wins = transitionWindows(seq, vext);
   const out: ResolvedFrame = { layers: [], titles: [], audio: [] };
 
   const clipsOn = (trackId: string): Clip[] => seq.clips.filter((c) => c.trackId === trackId).sort((a, b) => a.start - b.start);
@@ -77,13 +116,23 @@ export function resolveFrame(seq: Sequence, media: Map<string, MediaItem> | Medi
         const posY = paramAt(c, 'posY', local);
         if (scale !== 1 || rotation !== 0 || posX !== 0 || posY !== 0) motion = { scale, rotation, posX, posY };
       }
+      let fx: LayerFx | null = null;
+      let alpha = fade * opacity;
+      const w = wins.get(c.id);
+      if (w) {
+        const r = styled(w, frame, seq.width);
+        alpha = (w.in && r.alphaOwn !== undefined ? r.alphaOwn : fade) * opacity;
+        fx = r.fx;
+        if (r.pushX !== 0) motion = { scale: motion?.scale ?? 1, rotation: motion?.rotation ?? 0, posX: (motion?.posX ?? 0) + r.pushX, posY: motion?.posY ?? 0 };
+      }
       let anim: AnimColor | null = null;
       if (hasColorAnimation(c)) {
         anim = { exposure: 0, contrast: 0, saturation: 0 };
         for (const p of COLOR_ANIM_PARAMS) if (isAnimated(c, p)) anim[p] = paramAt(c, p, local);
       }
       out.layers.push({
-        clipId: c.id, mediaId: m.id, sourceTime: m.kind === 'image' ? 0 : sourceTime(c), alpha: fade * opacity, lutKey: lutKeyOf(lutColorOf(c)), motion, anim,
+        clipId: c.id, mediaId: m.id, sourceTime: m.kind === 'image' ? 0 : sourceTime(c), alpha, lutKey: lutKeyOf(lutColorOf(c)), motion, anim, fx,
+        customLut: c.customLut?.path ?? null,
       });
     }
   }
