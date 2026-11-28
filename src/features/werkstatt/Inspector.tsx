@@ -1,7 +1,8 @@
 import { CircleCheck, TriangleAlert } from 'lucide-react';
 import { useRef, type KeyboardEvent } from 'react';
 import type { VideoSpec } from '../../domain/assignments/types';
-import { removeTransition, setTransitionDuration } from '../../domain/timeline/ops';
+import { removeTransition, setTransitionDuration, setTransitionStyle } from '../../domain/timeline/ops';
+import { STYLE_LABEL, VIDEO_STYLES, styleOf, type VideoStyle } from '../../domain/timeline/transitionStyles';
 import { withFormat } from '../../domain/timeline/sequence';
 import type { Clip, Sequence, Transition } from '../../domain/timeline/types';
 import { useProject } from '../../state/projectStore';
@@ -118,7 +119,9 @@ function ClipPanel({ seq, clip, engine }: { seq: Sequence; clip: Clip | null; en
 
 /** Überblendung/Ton-Blende: Dauer in Bildern (über die Schnitt-Operation, also auf die Überhänge gekürzt), entfernen. */
 function TransitionPanel({ seq, t }: { seq: Sequence; t: Transition }) {
-  const name = t.kind === 'dissolve' ? 'Überblendung' : 'Ton-Blende';
+  const video = t.kind === 'dissolve';
+  const style = styleOf(t);
+  const name = video ? (style === 'dissolve' ? 'Überblendung' : STYLE_LABEL[style]) : 'Ton-Blende';
   const track = seq.tracks.find((x) => x.id === t.trackId)?.name ?? t.trackId;
   const remove = () => {
     if (useProject.getState().apply((s) => removeTransition(s, t.id))) useWerkstatt.getState().selectTransition(null);
@@ -128,6 +131,22 @@ function TransitionPanel({ seq, t }: { seq: Sequence; t: Transition }) {
       <p className="insp-name">
         {name} ({t.kind === 'dissolve' ? 'Cross Dissolve' : 'Crossfade'}) · {track}
       </p>
+      {video && (
+        <div className="field">
+          <label htmlFor="tr-style">Übergang</label>
+          <select
+            id="tr-style"
+            value={style}
+            onChange={(e) => useProject.getState().apply((s) => setTransitionStyle(s, t.id, e.target.value as VideoStyle))}
+          >
+            {VIDEO_STYLES.map((v) => (
+              <option key={v} value={v}>
+                {STYLE_LABEL[v]}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       <IntField
         label="Dauer (Bilder)"
         value={t.duration}

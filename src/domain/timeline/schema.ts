@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { ANIM_PARAMS, DEFAULT_MOTION, MOTION_PARAMS, PARAM_RANGE } from './keyframes';
+import { isProjectLutPath } from '../render/cube';
 import { normalizeKeys } from './ops/keyframes';
-import type { AnimParam, Clip, Keyframe, Motion, Project } from './types';
+import type { AnimParam, Clip, CustomLut, Keyframe, Motion, Project } from './types';
 
 /**
  * Prüfung der Phase-2-Felder beim Laden (`motion`, `keyframes`). Ältere Projekte haben sie nicht und bleiben unverändert
@@ -42,8 +43,23 @@ function sanitizeKeyframes(raw: unknown, duration: number): Clip['keyframes'] {
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
+/** Eigene LUT: nur `{ name, path }` mit einem Pfad `LUTs/<Name>.cube`; alles andere fällt weg (der Clip bleibt ohne LUT). */
+function sanitizeLut(raw: unknown): CustomLut | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  return typeof r.name === 'string' && typeof r.path === 'string' && isProjectLutPath(r.path) ? { name: r.name.slice(0, 120), path: r.path } : undefined;
+}
+
 /** Ein Clip mit gültigen Phase-2-Feldern (gleiches Objekt, wenn nichts zu tun war). */
 export function sanitizeClip(c: Clip): Clip {
+  if ('customLut' in c) {
+    const lut = sanitizeLut(c.customLut);
+    if (!same(lut, c.customLut)) {
+      const { customLut: _drop, ...rest } = c;
+      void _drop;
+      return sanitizeClip(lut ? { ...rest, customLut: lut } : rest);
+    }
+  }
   if (!('motion' in c) && !('keyframes' in c)) return c;
   const motion = 'motion' in c ? sanitizeMotion(c.motion) : undefined;
   const keyframes = 'keyframes' in c ? sanitizeKeyframes(c.keyframes, c.duration) : undefined;

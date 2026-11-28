@@ -10,9 +10,10 @@ import {
   setKeysEase,
   toggleLink,
 } from '../../domain/timeline/ops';
-import type { MediaItem, Sequence, TrackId } from '../../domain/timeline/types';
+import type { MediaItem, Sequence } from '../../domain/timeline/types';
 import { saveNow } from '../../state/autosave';
 import { useProject } from '../../state/projectStore';
+import { applyDefaultTransition, nearestCut, TRANSITION_SEC } from './effectsApply';
 import type { CommandId } from './keymap';
 import { IMAGE_SEC } from './mediaInfo';
 import { fitZoom } from './timelineCanvas';
@@ -45,8 +46,6 @@ export type CommandCtx = {
 };
 
 export const ZOOM_STEP = 1.5;
-/** Standarddauer von Überblendung und Ton-Blende: 1 s. */
-const TRANSITION_SEC = 1;
 
 const ui = () => useWerkstatt.getState();
 const project = () => useProject.getState();
@@ -112,28 +111,12 @@ function editFromSource(ctx: CommandCtx, mode: 'insert' | 'overwrite'): void {
   if (done) ctx.program?.seek(at + len);
 }
 
-/** Schnitt auf der Spur, der dem Abspielkopf am nächsten liegt. */
-function nearestCut(seq: Sequence, trackId: TrackId, at: number): { leftId: string; rightId: string } | null {
-  const clips = seq.clips.filter((c) => c.trackId === trackId).sort((a, b) => a.start - b.start);
-  let best: { leftId: string; rightId: string } | null = null;
-  let dist = Infinity;
-  for (let i = 0; i + 1 < clips.length; i++) {
-    const [l, r] = [clips[i], clips[i + 1]];
-    if (l.start + l.duration !== r.start) continue;
-    const d = Math.abs(r.start - at);
-    if (d < dist) {
-      dist = d;
-      best = { leftId: l.id, rightId: r.id };
-    }
-  }
-  return best;
-}
-
-function transition(ctx: CommandCtx, kind: 'video' | 'audio'): void {
+/** Ton-Blende am nächsten Schnitt der Ton-Zielspur (die Bild-Überblendung läuft über `applyDefaultTransition`). */
+function audioTransition(ctx: CommandCtx): void {
   const seq = project().seq;
   const at = ctx.program?.frame;
   if (!seq || at === undefined) return;
-  const cut = nearestCut(seq, ui().targets[kind], at);
+  const cut = nearestCut(seq, ui().targets.audio, at);
   if (!cut) return;
   let shortened: number | undefined;
   project().apply((s, media) => {
@@ -213,8 +196,8 @@ export const COMMANDS: Record<CommandId, (ctx: CommandCtx) => void> = {
   'edit.rippleDelete': () => deleteSelectedKeys() || deleteTransition() || withSelection((s, ids) => rippleDelete(s, ids), true),
   'edit.lift': () => deleteSelectedKeys() || deleteTransition() || withSelection((s, ids) => liftDelete(s, ids), true),
   'edit.link': () => withSelection((s, ids) => toggleLink(s, ids)),
-  'edit.dissolve': (ctx) => transition(ctx, 'video'),
-  'edit.audioFade': (ctx) => transition(ctx, 'audio'),
+  'edit.dissolve': (ctx) => applyDefaultTransition(ctx.program?.frame ?? 0),
+  'edit.audioFade': (ctx) => audioTransition(ctx),
   'timeline.snap': () => ui().toggleSnapping(),
   'timeline.marker': (ctx) => {
     const f = ctx.program?.frame;
@@ -233,6 +216,7 @@ export const COMMANDS: Record<CommandId, (ctx: CommandCtx) => void> = {
   'file.save': () => void saveNow('project'),
   'export.open': () => ui().setExportOpen(true),
   'help.shortcuts': () => ui().setShortcutsOpen(!ui().shortcutsOpen),
+  'effects.search': () => ui().requestEffectsSearch(),
   // After Effects: F9 = Easy Ease auf die gewählten Keyframes (Ease In/Out), ein Schritt.
   'keyframe.easyEase': () => {
     const sel = ui().kfSel;

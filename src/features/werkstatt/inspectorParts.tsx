@@ -1,7 +1,7 @@
 import { RotateCcw } from 'lucide-react';
 import { TITLE_FONTS } from '../../domain/render/titles';
 import { isAnimated } from '../../domain/timeline/keyframes';
-import { addTitle, setClipProps } from '../../domain/timeline/ops';
+import { addTitle, setClipProps, setCustomLut } from '../../domain/timeline/ops';
 import type { Clip, ColorParams, Sequence, TitleParams, TitleStyle } from '../../domain/timeline/types';
 import { useProject } from '../../state/projectStore';
 import { IntField, Slider } from './controls';
@@ -46,7 +46,7 @@ export function ColorPanel({ clip }: { clip: Clip | null }) {
   const setBypass = useWerkstatt((s) => s.setColorBypass);
   if (!clip || clip.kind !== 'media') return <p className="insp-empty">Wähle einen Bild-Clip, um die Farbe zu korrigieren.</p>;
   const c = clip.color ?? NEUTRAL;
-  const changed = clip.color !== null && COLOR_FIELDS.some((f) => c[f.key] !== 0);
+  const changed = (clip.color !== null && COLOR_FIELDS.some((f) => c[f.key] !== 0)) || !!clip.customLut;
   const keyed = (k: keyof ColorParams) => (k === 'exposure' || k === 'contrast' || k === 'saturation') && isAnimated(clip, k);
   return (
     <>
@@ -58,11 +58,19 @@ export function ColorPanel({ clip }: { clip: Clip | null }) {
           type="button"
           className="btn btn-small"
           disabled={!changed}
-          onClick={() => useProject.getState().apply((s) => setClipProps(s, clip.id, { color: null }))}
+          onClick={() => useProject.getState().apply((s) => setCustomLut(setClipProps(s, clip.id, { color: null }), [clip.id], null))}
         >
           <RotateCcw aria-hidden="true" /> Zurücksetzen
         </button>
       </div>
+      {clip.customLut && (
+        <div className="insp-row" data-testid="custom-lut">
+          <span className="insp-name">Eigene LUT: {clip.customLut.name}</span>
+          <button type="button" className="btn btn-small" onClick={() => useProject.getState().apply((s) => setCustomLut(s, [clip.id], null))}>
+            LUT entfernen
+          </button>
+        </div>
+      )}
       {COLOR_FIELDS.map((f) => (
         <Slider
           key={f.key}

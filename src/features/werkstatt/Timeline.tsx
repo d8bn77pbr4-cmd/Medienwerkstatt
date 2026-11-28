@@ -1,15 +1,20 @@
 import { Eye, EyeOff, Lock, LockOpen, Maximize2, Volume2, VolumeX, ZoomIn, ZoomOut } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { keyTimes } from '../../domain/timeline/keyframes';
+import { STYLE_LABEL, styleOf } from '../../domain/timeline/transitionStyles';
 import { insertEdit } from '../../domain/timeline/ops';
 import type { Clip, Sequence, Track, Transition } from '../../domain/timeline/types';
 import { useProject } from '../../state/projectStore';
 import { COMMANDS, sourceRange, type CommandCtx } from './commands';
+import { applyDrop } from './effectsApply';
+import { effectIdOf, effectsFor, isEffectId, type Effect } from './effectsCatalog';
+import { planEffectDrop, samePlan as sameFxPlan, type EffectDropPlan } from './effectsDrop';
+import { useLibrary } from './library';
 import { tooltipFor } from './keymap';
 import { useDropTarget, type DropPoint } from './mediaDrag';
 import type { PlaybackEngine } from './playback';
 import { formatTimecode } from './timecode';
-import { drawTimeline, frameToX, layoutRows, rowsHeight, viewOf, zoomAround, type Row } from './timelineCanvas';
+import { drawTimeline, frameToX, layoutRows, rowsHeight, viewOf, zoomAround, type Row, type View } from './timelineCanvas';
 import { planMediaDrop, samePlan, type DropPlan } from './timelineDrop';
 import { useWerkstatt } from './uiStore';
 import { useTimelinePointer, withPartners, type Preview } from './useTimelinePointer';
@@ -26,7 +31,7 @@ export function clipLabel(c: Clip, track: string, names: ReadonlyMap<string, str
 
 /** „Überblendung V1 · 25 Bilder“ / „Ton-Blende A1 · 10 Bilder“. */
 export const transitionLabel = (t: Transition, track: string): string =>
-  `${t.kind === 'dissolve' ? 'Überblendung' : 'Ton-Blende'} ${track} · ${t.duration} Bilder`;
+  `${t.kind === 'dissolve' ? (styleOf(t) === 'dissolve' ? 'Überblendung' : STYLE_LABEL[styleOf(t)]) : 'Ton-Blende'} ${track} · ${t.duration} Bilder`;
 
 type Props = { engine: PlaybackEngine; ctx: CommandCtx };
 
@@ -61,6 +66,9 @@ export function Timeline({ engine, ctx }: Props) {
   const [preview, setPreview] = useState<Preview>(null);
   const [drop, setDrop] = useState<DropPlan | null>(null);
   const dropRef = useRef<DropPlan | null>(null);
+  /** Zielmarke beim Ziehen eines Effekts (Schnitt, Clip); Sound-Ziele laufen über `drop`. */
+  const [fxTarget, setFxTarget] = useState<EffectDropPlan | null>(null);
+  const fxRef = useRef<EffectDropPlan | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const wrap = useRef<HTMLDivElement | null>(null);
   const [wrapEl, setWrapEl] = useState<HTMLDivElement | null>(null);
@@ -204,14 +212,49 @@ export function Timeline({ engine, ctx }: Props) {
     dropRef.current = plan;
     setDrop(plan);
   };
+  const effectOf = (dragId: string): Effect | undefined => effectsFor(useLibrary.getState().entries).find((e) => e.id === effectIdOf(dragId));
+  const planFxAt = (p: DropPoint) => {
+    const effect = effectOf(p.mediaId);
+    const c = canvas.current;
+    if (!effect || !c) return null;
+    const r = c.getBoundingClientRect();
+    const ui = useWerkstatt.getState();
+    const l = latest.current;
+    const plan = planEffectDrop({
+      seq: l.seq, rows: l.rows, view: l.view, x: p.clientX - r.left, y: p.clientY - r.top, effect, insert: p.insert,
+      snapping: ui.snapping, playhead: playhead.current, uiTargets: ui.targets,
+    });
+    return plan && { plan, effect };
+  };
+  const showFx = (plan: EffectDropPlan | null) => {
+    if (sameFxPlan(fxRef.current, plan)) return;
+    fxRef.current = plan;
+    setFxTarget(plan);
+    showDrop(plan?.kind === 'sound' ? plan.plan : null);
+  };
   useDropTarget(wrapEl, {
     over: (p) => {
+      if (isEffectId(p.mediaId)) {
+        const hit = planFxAt(p);
+        showFx(hit?.plan ?? null);
+        return !!hit;
+      }
       const hit = planAt(p);
       showDrop(hit?.plan ?? null);
       return !!hit;
     },
-    leave: () => showDrop(null),
+    leave: () => {
+      showFx(null);
+      showDrop(null);
+    },
     drop: (p) => {
+      if (isEffectId(p.mediaId)) {
+        const hit = planFxAt(p);
+        showFx(null);
+        showDrop(null);
+        if (hit) void applyDrop(hit.effect, hit.plan);
+        return;
+      }
       const hit = planAt(p);
       showDrop(null);
       if (!hit) return;
@@ -267,6 +310,7 @@ export function Timeline({ engine, ctx }: Props) {
             style={{ width: `${width}px`, height: `${height}px` }}
             {...pointer}
           />
+          {fxTarget && fxTarget.kind !== 'sound' && <FxMark plan={fxTarget} rows={rows} view={view} seq={seq} />}
           {drop && (
             <DropHint
               plan={drop}
@@ -304,6 +348,19 @@ export function Timeline({ engine, ctx }: Props) {
       </ul>
     </section>
   );
+}
+
+/** Zielmarke eines Effekts: senkrechter Balken am Schnitt oder Rahmen um den Clip. */
+function FxMark({ plan, rows, view, seq }: { plan: Exclude<EffectDropPlan, { kind: 'sound' }>; rows: Row[]; view: View; seq: Sequence }) {
+  const row = rows.find((r) => r.trackId === plan.trackId);
+  if (!row) return null;
+  if (plan.kind === 'cut') {
+    return <div className="tl-fx-target tl-fx-cut" data-testid="fx-target" data-kind="cut" style={{ left: frameToX(plan.frame, view), top: row.y, height: row.h }} />;
+  }
+  const c = seq.clips.find((x) => x.id === plan.clipId);
+  if (!c) return null;
+  const x0 = frameToX(c.start, view);
+  return <div className="tl-fx-target tl-fx-clip" data-testid="fx-target" data-kind="clip" style={{ left: x0, width: frameToX(c.start + c.duration, view) - x0, top: row.y, height: row.h }} />;
 }
 
 function TrackHead({ row, target, onChange }: { row: Row; target: boolean; onChange(p: Partial<Track>): void }) {

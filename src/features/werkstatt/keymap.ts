@@ -12,7 +12,7 @@ export const COMMAND_IDS = [
   'edit.insert', 'edit.overwrite', 'edit.addEdit', 'edit.rippleTrimPrev', 'edit.rippleTrimNext',
   'edit.rippleDelete', 'edit.lift', 'edit.link', 'edit.dissolve', 'edit.audioFade',
   'timeline.snap', 'timeline.marker', 'zoom.in', 'zoom.out', 'zoom.fit',
-  'history.undo', 'history.redo', 'file.save', 'export.open', 'help.shortcuts', 'media.info', 'keyframe.easyEase',
+  'history.undo', 'history.redo', 'file.save', 'export.open', 'help.shortcuts', 'media.info', 'keyframe.easyEase', 'effects.search',
 ] as const;
 export type CommandId = (typeof COMMAND_IDS)[number];
 
@@ -60,7 +60,7 @@ export const KEYMAP: readonly KeyBinding[] = [
   T('edit.rippleDelete', ['backspace', 'delete'], '⇧⌫', 'Ripple-Löschen (Ripple Delete)', 'Ripple Delete', { shift: true }),
   T('edit.lift', ['backspace', 'delete'], '⌫', 'Löschen ohne Nachrücken (Lift); gewählte Keyframes löschen', 'Clear'),
   T('edit.link', ['l'], '⌘L', 'Bild und Ton verknüpfen/lösen (Link)', 'Link/Unlink', { meta: true }),
-  T('edit.dissolve', ['d'], '⌘D', 'Überblendung Bild (Cross Dissolve)', 'Apply Video Transition', { meta: true }),
+  T('edit.dissolve', ['d'], '⌘D', 'Standardübergang anwenden (Kreuzblende, Cross Dissolve)', 'Apply Default Transition (Apply Video Transition)', { meta: true }),
   T('edit.audioFade', ['d'], '⇧⌘D', 'Ton-Blende (Crossfade)', 'Apply Audio Transition', { meta: true, shift: true }),
   T('timeline.snap', ['s'], 'S', 'Einrasten ein/aus (Snap)', 'Snap in Timeline'),
   T('timeline.marker', ['m'], 'M', 'Marker setzen (Marker)', 'Add Marker'),
@@ -73,6 +73,8 @@ export const KEYMAP: readonly KeyBinding[] = [
   T('export.open', ['m'], '⌘M', 'Exportieren (Export)', 'Export Media', { meta: true }),
   T('help.shortcuts', ['/'], '⌘/', 'Tastenkürzel-Übersicht', 'Keyboard Shortcuts', { meta: true, loose: true }),
   T('media.info', ['i'], '⌘I', 'Medien-Info zum gewählten Medium', 'Eigenschaften (Properties)', { meta: true }),
+  T('effects.search', ['/'], '/', 'Effekte durchsuchen: Suchfeld im Bedienfeld „Effekte“', 'Find (Effects panel)', { loose: true }),
+  T('effects.search', ['f'], '⌘F', 'Effekte durchsuchen: Suchfeld im Bedienfeld „Effekte“', 'Find (Effects panel)', { meta: true }),
   T('keyframe.easyEase', ['f9'], 'F9', 'Easy Ease (Ease In/Out) für gewählte Keyframes', 'Easy Ease (After Effects)'),
 ];
 

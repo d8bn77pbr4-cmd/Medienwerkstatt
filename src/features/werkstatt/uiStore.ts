@@ -7,6 +7,7 @@ import { DEFAULT_PX_PER_SEC, MAX_PX_PER_SEC, MIN_PX_PER_SEC } from './timelineCa
 export type Tool = 'select' | 'razor' | 'ripple' | 'roll' | 'hand';
 export type InspectorTab = 'clip' | 'farbe' | 'titel' | 'sequenz';
 export type MonitorId = 'source' | 'program';
+export type LeftTab = 'medien' | 'effekte';
 export type { Panel };
 
 /** Welcher Inspektor-Reiter zu einem Werkzeug-Bereich des Chefs gehört (`tool.panel`). */
@@ -48,6 +49,16 @@ export interface WerkstattUi {
   /** Gewählter Abschnitt zwischen zwei Keyframes: Wertänderungen setzen beide Ränder. */
   kfSection: { clipId: string; param: AnimParam; from: number; to: number } | null;
 
+  /** Linke Leiste: Medienbibliothek oder Effekte. */
+  leftTab: LeftTab;
+  /** Zählt hoch, wenn die Suche im Bedienfeld „Effekte“ den Fokus bekommen soll (`/`, ⌘F). */
+  effectsSearch: number;
+  /** Auswahl im Bedienfeld „Effekte“ (Kennung des Eintrags). */
+  effectSel: string | null;
+
+  setLeftTab(t: LeftTab): void;
+  requestEffectsSearch(): void;
+  selectEffect(id: string | null): void;
   setTool(t: Tool): void;
   toggleSnapping(): void;
   select(ids: string[], mode?: 'replace' | 'add'): void;
@@ -105,12 +116,18 @@ const initial = () => ({
   mediaInfoId: null as string | null,
   kfSel: null as WerkstattUi['kfSel'],
   kfSection: null as WerkstattUi['kfSection'],
+  leftTab: 'medien' as LeftTab,
+  effectsSearch: 0,
+  effectSel: null as string | null,
 });
 
 const NO_KEYS = { kfSel: null, kfSection: null };
 
 export const useWerkstatt = create<WerkstattUi>()((set, get) => ({
   ...initial(),
+  setLeftTab: (leftTab) => (leftTab !== get().leftTab ? set({ leftTab }) : undefined),
+  requestEffectsSearch: () => set({ leftTab: 'effekte', effectsSearch: get().effectsSearch + 1 }),
+  selectEffect: (effectSel) => (effectSel !== get().effectSel ? set({ effectSel }) : undefined),
   setTool: (tool) => set({ tool }),
   toggleSnapping: () => set({ snapping: !get().snapping }),
   select: (ids, mode = 'replace') => {
@@ -160,8 +177,8 @@ export const useWerkstatt = create<WerkstattUi>()((set, get) => ({
   clearKeys: () => (get().kfSel || get().kfSection ? set(NO_KEYS) : undefined),
   clearFocusRequest: () => (get().focusRequest ? set({ focusRequest: null }) : undefined),
   resetForProject: () => {
-    const { tool, snapping, focusRequest, inspectorTab, pxPerSec } = get();
-    set({ ...initial(), tool, snapping, focusRequest, inspectorTab, pxPerSec });
+    const { tool, snapping, focusRequest, inspectorTab, pxPerSec, leftTab } = get();
+    set({ ...initial(), tool, snapping, focusRequest, inspectorTab, pxPerSec, leftTab });
   },
   reset: () => set(initial()),
 }));

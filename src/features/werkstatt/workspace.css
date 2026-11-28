@@ -262,3 +262,51 @@
 .fx-menu button:hover, .fx-menu button:focus { background: var(--surface-2); outline: none; }
 .fx-menu button[aria-checked='true'] span::before { content: '✓ '; }
 .fx-menu kbd { font-size: 12px; color: var(--muted); }
+
+/* ---- Linke Leiste: Medienbibliothek | Effekte ---- */
+.ws-lswitch { display: flex; gap: 2px; padding: 8px 12px 0; position: sticky; top: 0; z-index: 2; background: var(--surface); }
+.ws-lswitch button {
+  flex: 1; min-height: 28px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px 8px 0 0; border-bottom: 0;
+  background: transparent; color: var(--ink-2); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.ws-lswitch button[aria-pressed='true'] { background: var(--surface-2); color: var(--ink); border-color: var(--line-strong); }
+.ws-lswitch button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* ---- Bedienfeld „Effekte“ ---- */
+.fx { padding: 10px 12px; min-height: 100%; }
+.fx-search { position: relative; margin-bottom: 8px; }
+.fx-search svg { position: absolute; left: 8px; top: 50%; width: 14px; height: 14px; margin-top: -7px; color: var(--muted); pointer-events: none; }
+.fx-search input {
+  width: 100%; box-sizing: border-box; min-height: 30px; padding: 4px 8px 4px 28px; border: 1px solid var(--line-strong); border-radius: 8px;
+  background: var(--bg); color: var(--ink); font: inherit; font-size: 13px;
+}
+.fx-import { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.fx-import .btn { flex: 1 1 auto; white-space: nowrap; }
+.fx-error { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+.fx-confirm { border: 1px solid var(--line-strong); border-radius: 8px; padding: 8px; margin-bottom: 8px; background: var(--surface-2); font-size: 12px; color: var(--ink); }
+.fx-confirm p { margin: 0 0 8px; }
+.fx-confirm-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.fx-tree, .fx-tree ul { list-style: none; margin: 0; padding: 0; }
+.fx-tree ul { padding-left: 14px; }
+.fx-folder-row { display: flex; align-items: center; gap: 6px; padding: 5px 4px; border-radius: 6px; font-size: 12px; font-weight: 650; color: var(--ink); cursor: pointer; user-select: none; }
+.fx-folder-row svg { width: 14px; height: 14px; flex: none; color: var(--ink-2); }
+.fx-folder-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fx-item {
+  display: flex; align-items: center; gap: 8px; padding: 4px 6px; border-radius: 6px; font-size: 13px; color: var(--ink); cursor: grab; touch-action: none;
+  user-select: none; outline: none;
+}
+.fx-item:hover { background: var(--surface-2); }
+.fx-item[aria-selected='true'] { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.fx-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.fx-icon { flex: none; width: 30px; height: 20px; border-radius: 3px; }
+.fx-glyph { width: 30px; height: 18px; padding: 0 7px; box-sizing: border-box; color: var(--ink-2); }
+.fx-swatch { display: inline-block; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18); }
+.fx-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fx-remove { width: 22px; height: 22px; opacity: 0.75; }
+.fx-remove svg { width: 13px; height: 13px; }
+.fx-none { margin: 0 0 4px 22px; color: var(--muted); font-size: 12px; }
+.fx-help { margin: 10px 0 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
+/* Zielmarken beim Ziehen eines Effekts über die Timeline */
+.tl-fx-target { position: absolute; pointer-events: none; z-index: 3; border-radius: 4px; }
+.tl-fx-cut { width: 3px; margin-left: -1px; background: var(--accent); box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28); }
+.tl-fx-clip { border: 2px solid var(--accent); background: rgba(255, 255, 255, 0.08); }

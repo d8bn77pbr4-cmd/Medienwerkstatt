@@ -16,6 +16,8 @@ import { PracticeSheet } from './PracticeSheet';
 import { Inspector } from './Inspector';
 import { onKind, primaryClip } from './inspectorParts';
 import { COMMAND_IDS, bindingFor, tooltipFor, type CommandId } from './keymap';
+import { CustomLutCache } from './customLuts';
+import { EffectsPanel } from './EffectsPanel';
 import { LevelMeter } from './LevelMeter';
 import { MediaBin } from './MediaBin';
 import { useDropTarget } from './mediaDrag';
@@ -93,14 +95,16 @@ function previewSequence(): () => Sequence {
     const ui = useWerkstatt.getState();
     if (!ui.colorBypass) return seq;
     const target = onKind(seq, primaryClip(seq, ui.selection), 'video');
-    if (!target?.color && !hasColorAnimation(target ?? {})) return seq;
+    if (!target?.color && !target?.customLut && !hasColorAnimation(target ?? {})) return seq;
     if (last && last.seq === seq && last.id === target!.id) return last.out;
-    // Ohne statische und ohne animierte Farbe (Keyframes für Belichtung, Kontrast, Sättigung).
+    // Ohne statische und ohne animierte Farbe (Keyframes für Belichtung, Kontrast, Sättigung) und ohne eigene LUT.
     const strip = (c: Clip): Clip => {
-      if (!c.keyframes) return { ...c, color: null };
-      const keyframes = { ...c.keyframes };
+      const { customLut: _lut, ...rest } = c;
+      void _lut;
+      if (!rest.keyframes) return { ...rest, color: null };
+      const keyframes = { ...rest.keyframes };
       for (const p of COLOR_ANIM_PARAMS) delete keyframes[p];
-      return { ...c, color: null, keyframes };
+      return { ...rest, color: null, keyframes };
     };
     const out = { ...seq, clips: seq.clips.map((c) => (c.id === target!.id ? strip(c) : c)) };
     last = { seq, id: target!.id, out };
@@ -126,6 +130,7 @@ export function Workspace({ target, heading }: { target: OpenTarget; heading: st
   const submitOpen = useWerkstatt((s) => s.submitOpen);
   const practiceOpen = useWerkstatt((s) => s.practiceOpen);
   const mediaInfoId = useWerkstatt((s) => s.mediaInfoId);
+  const leftTab = useWerkstatt((s) => s.leftTab);
   const project = useProject((s) => s.project);
   const navigate = useNavigate();
   const autosaveMinutes = useApp((s) => s.state?.settings.autosaveMinutes ?? DEFAULT_AUTOSAVE_MINUTES);
@@ -152,6 +157,15 @@ export function Workspace({ target, heading }: { target: OpenTarget; heading: st
     const needProxy = (m: MediaItem) => useProject.getState().requestProxy(m.id);
     program.onNeedProxy = needProxy;
     source.onNeedProxy = needProxy;
+    // Eigene LUTs der Clips: aus `LUTs/` des Projekts laden, danach neu zeichnen.
+    const luts = new CustomLutCache(
+      async (path) => {
+        const dir = useProject.getState().dir;
+        return dir ? backend.readProjectText(dir, path) : null;
+      },
+      () => program.invalidate(),
+    );
+    program.customLuts = luts;
     setEngines({ program, source });
     // Neuer Stand oder Vorher/Nachher: neu zeichnen; kürzere Sequenz zieht den Abspielkopf mit.
     const offProject = useProject.subscribe((s, prev) => {
@@ -170,6 +184,7 @@ export function Workspace({ target, heading }: { target: OpenTarget; heading: st
     return () => {
       offProject();
       offUi();
+      luts.dispose();
       program.dispose();
       source.dispose();
       setEngines(null);
@@ -192,7 +207,10 @@ export function Workspace({ target, heading }: { target: OpenTarget; heading: st
     if (!focusRequest || !engines) return;
     const p = focusRequest.panel;
     if (p === 'timeline') tlRef.current?.focus();
-    else if (p === 'medien') binRef.current?.focus();
+    else if (p === 'medien') {
+      useWerkstatt.getState().setLeftTab('medien');
+      binRef.current?.focus();
+    }
     else document.getElementById(`insp-tab-${useWerkstatt.getState().inspectorTab}`)?.focus();
     useWerkstatt.getState().clearFocusRequest();
   }, [focusRequest, engines]);
@@ -290,7 +308,20 @@ export function Workspace({ target, heading }: { target: OpenTarget; heading: st
         )}
         <div className="ws-mid">
           <div className="ws-bin" ref={binRef} tabIndex={-1}>
-            <MediaBin seqFps={seq.fps} loadedId={loaded?.id ?? null} onLoad={loadSource} />
+            <div className="ws-lswitch" role="group" aria-label="Linke Leiste">
+              <button type="button" aria-pressed={leftTab === 'medien'} onClick={() => useWerkstatt.getState().setLeftTab('medien')}>
+                Medienbibliothek
+              </button>
+              <button type="button" aria-pressed={leftTab === 'effekte'} onClick={() => useWerkstatt.getState().setLeftTab('effekte')}>
+                Effekte
+              </button>
+            </div>
+            <div hidden={leftTab !== 'medien'}>
+              <MediaBin seqFps={seq.fps} loadedId={loaded?.id ?? null} onLoad={loadSource} />
+            </div>
+            <div hidden={leftTab !== 'effekte'}>
+              <EffectsPanel playhead={() => engines?.program.frame ?? 0} />
+            </div>
           </div>
           <div className="ws-monitors">
             {engines && (
