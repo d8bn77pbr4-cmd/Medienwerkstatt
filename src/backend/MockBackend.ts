@@ -23,6 +23,14 @@ function webmPlayable(): boolean {
   }
 }
 const FRAME_FIXTURE = '/fixtures/frame.png';
+/** `?medien=mit-bild`: Der Import-Dialog liefert zusätzlich ein Standbild (PNG). */
+function withImageFromUrl(): boolean {
+  try {
+    return new URLSearchParams(window.location.search).get('medien') === 'mit-bild';
+  } catch {
+    return false;
+  }
+}
 /** Modellliste und Antwort im Mock-Modus (kein Netzwerk, kein echter Schlüssel). */
 const MOCK_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-2.5-pro'];
 const MOCK_GEMINI_RESULT = {
@@ -139,6 +147,7 @@ export class MockBackend implements Backend {
   private geminiLimit = limitFromUrl();
   /** `?links=offline` oder `setLinksOffline(true)`: Die Link-Prüfung läuft wie ohne Netz. */
   private linksOffline = linksOfflineFromUrl();
+  private withImage = withImageFromUrl();
 
   setMeasurement(m: MockMeasurement): void {
     this.messung = m;
@@ -211,27 +220,17 @@ export class MockBackend implements Backend {
     return versionList(this.stateVersions);
   }
   async pickMediaFiles(): Promise<string[]> {
-    return [...FIXTURES];
+    return this.withImage ? [...FIXTURES, FRAME_FIXTURE] : [...FIXTURES];
   }
   async importMedia(_dir: string, paths: string[]): Promise<MediaItem[]> {
-    // Pfade bleiben unverändert (der Dev-Server liefert sie aus); Probe-Daten wie die WebM-Fixtures.
-    return paths.map((path) => ({
-      kind: 'video',
-      durationSec: 5,
-      width: 1280,
-      height: 720,
-      fps: 25,
-      hasAudio: true,
-      hdr: false,
-      videoCodec: 'vp9',
-      audioCodec: 'opus',
-      rotation: 0,
-      id: uuid(),
-      name: path.split('/').pop() || path,
-      path,
-      proxyPath: null,
-      shotSize: null,
-    }));
+    // Pfade bleiben unverändert (der Dev-Server liefert sie aus); Probe-Daten wie die WebM-Fixtures bzw. das PNG-Standbild.
+    return paths.map((path) => {
+      const base = { id: uuid(), name: path.split('/').pop() || path, path, proxyPath: null, shotSize: null, rotation: 0, hdr: false };
+      if (/\.(png|jpe?g)$/i.test(path)) {
+        return { ...base, kind: 'image', durationSec: 0, width: 64, height: 36, fps: null, hasAudio: false, videoCodec: 'png', audioCodec: null, container: 'png_pipe' };
+      }
+      return { ...base, kind: 'video', durationSec: 5, width: 1280, height: 720, fps: 25, hasAudio: true, videoCodec: 'vp9', audioCodec: 'opus', container: 'matroska,webm' };
+    });
   }
   async createProxy(_dir: string, m: MediaItem, onProgress: (p: number) => void): Promise<string> {
     for (const p of PROXY_STEPS) {

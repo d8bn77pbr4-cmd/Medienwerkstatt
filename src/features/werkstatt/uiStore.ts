@@ -38,6 +38,10 @@ export interface WerkstattUi {
   /** Sprungziel (z. B. „So behebst du es“ aus dem Protokoll); `n` zählt hoch, damit gleiche Ziele erneut wirken. */
   focusRequest: { panel: Panel; n: number } | null;
   notice: string | null;
+  /** Gewähltes Medium in der Medienbibliothek (⌘I zeigt seine Medien-Info). */
+  binSelection: string | null;
+  /** Medium, dessen „Medien-Info“ offen ist. */
+  mediaInfoId: string | null;
 
   setTool(t: Tool): void;
   toggleSnapping(): void;
@@ -59,6 +63,8 @@ export interface WerkstattUi {
   /** Springt zum Bereich `panel` ('audio' | 'farbe' | 'export' | 'timeline' | 'medien'). */
   focusPanel(panel: Panel): void;
   showNotice(text: string | null): void;
+  selectMedia(id: string | null): void;
+  openMediaInfo(id: string | null): void;
   /** Sprungziel erledigt. */
   clearFocusRequest(): void;
   /** Neues Projekt: Auswahl, Marken, Ansicht und Hinweise zurücksetzen (Werkzeug, Einrasten und ein offenes Sprungziel bleiben). */
@@ -85,6 +91,8 @@ const initial = () => ({
   practiceOpen: false,
   focusRequest: null,
   notice: null,
+  binSelection: null as string | null,
+  mediaInfoId: null as string | null,
 });
 
 export const useWerkstatt = create<WerkstattUi>()((set, get) => ({
@@ -119,6 +127,8 @@ export const useWerkstatt = create<WerkstattUi>()((set, get) => ({
     set({ focusRequest: { panel, n: (get().focusRequest?.n ?? 0) + 1 }, ...(tab ? { inspectorTab: tab } : {}) });
   },
   showNotice: (notice) => set({ notice }),
+  selectMedia: (binSelection) => (binSelection !== get().binSelection ? set({ binSelection }) : undefined),
+  openMediaInfo: (mediaInfoId) => set({ mediaInfoId, ...(mediaInfoId ? { binSelection: mediaInfoId } : {}) }),
   clearFocusRequest: () => (get().focusRequest ? set({ focusRequest: null }) : undefined),
   resetForProject: () => {
     const { tool, snapping, focusRequest, inspectorTab, pxPerSec } = get();

@@ -1,9 +1,11 @@
-import { Import, Tag, TriangleAlert } from 'lucide-react';
+import { Import, Info, Tag, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getBackend } from '../../backend';
 import type { ShotSize } from '../../domain/assignments/types';
 import type { MediaItem } from '../../domain/timeline/types';
 import { useProject } from '../../state/projectStore';
+import { KIND_LABEL, fmtDuration, fmtFps } from './mediaInfo';
+import { useWerkstatt } from './uiStore';
 
 const EMPTY: MediaItem[] = [];
 
@@ -16,12 +18,6 @@ export const SHOT_SIZES: { id: ShotSize; label: string }[] = [
   { id: 'gross', label: 'Groß' },
   { id: 'detail', label: 'Detail' },
 ];
-
-const fmtFps = (fps: number) => (Number.isInteger(fps) ? String(fps) : fps.toFixed(2).replace('.', ','));
-function fmtDuration(sec: number): string {
-  const s = Math.max(0, Math.round(sec));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
 
 /** Warnungen eines Clips (Farbe + Symbol + Text). */
 export function mediaWarnings(m: MediaItem, seqFps: number): string[] {
@@ -38,9 +34,13 @@ type Props = {
   onLoad(m: MediaItem): void;
 };
 
-/** Medienbibliothek des Auftrags: Import (Dialog, Drag & Drop im Tauri-Fenster), Proxy-Fortschritt, Warnungen, Einstellungsgröße. */
+/**
+ * Medienbibliothek des Auftrags: Import (Dialog, Drag & Drop im Tauri-Fenster), Art (Video, Bild, Ton), Proxy-Fortschritt,
+ * Warnungen, Einstellungsgröße und „Medien-Info“ (Knopf oder ⌘I für das gewählte Medium).
+ */
 export function MediaBin({ seqFps, loadedId, onLoad }: Props) {
   const media = useProject((s) => s.project?.media ?? EMPTY);
+  const selected = useWerkstatt((s) => s.binSelection);
   const progress = useProject((s) => s.proxyProgress);
   const queue = useProject((s) => s.proxyQueue);
   const importError = useProject((s) => s.importError);
@@ -83,23 +83,40 @@ export function MediaBin({ seqFps, loadedId, onLoad }: Props) {
             const p = progress[m.id];
             const needsSize = m.kind !== 'audio';
             return (
-              <li key={m.id} className={`bin-item${loadedId === m.id ? ' is-loaded' : ''}`}>
-                <button
-                  type="button"
-                  className="bin-name"
-                  title="Doppelklick oder Eingabe: in den Quell-Monitor laden"
-                  onDoubleClick={() => onLoad(m)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      onLoad(m);
-                    }
-                  }}
-                >
-                  {m.name}
-                </button>
+              <li key={m.id} className={`bin-item${loadedId === m.id ? ' is-loaded' : ''}${selected === m.id ? ' is-selected' : ''}`}>
+                <div className="bin-row">
+                  <button
+                    type="button"
+                    className="bin-name"
+                    aria-current={selected === m.id ? 'true' : undefined}
+                    title="Doppelklick oder Eingabe: in den Quell-Monitor laden"
+                    onFocus={() => useWerkstatt.getState().selectMedia(m.id)}
+                    onClick={() => useWerkstatt.getState().selectMedia(m.id)}
+                    onDoubleClick={() => onLoad(m)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        onLoad(m);
+                      }
+                    }}
+                  >
+                    {m.name}
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn bin-info"
+                    aria-label={`Medien-Info zu ${m.name}`}
+                    title="Medien-Info (⌘I)"
+                    onClick={() => useWerkstatt.getState().openMediaInfo(m.id)}
+                  >
+                    <Info aria-hidden="true" />
+                  </button>
+                </div>
                 <p className="bin-meta">
-                  <span>{fmtDuration(m.durationSec)}</span>
+                  <span className={`bin-kind is-${m.kind}`} data-testid="media-kind">
+                    {KIND_LABEL[m.kind]}
+                  </span>
+                  <span>{m.kind === 'image' ? 'Standbild' : fmtDuration(m.durationSec)}</span>
                   {m.kind !== 'audio' && (
                     <span>
                       {m.width}×{m.height}

@@ -31,6 +31,9 @@ pub struct MediaInfo {
     pub video_codec: Option<String>,
     pub audio_codec: Option<String>,
     pub rotation: i32,
+    /// Container laut ffprobe (`format_name`, z. B. `mov,mp4,m4a,3gp,3g2,mj2`). Fehlt in älteren Projekten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub container: Option<String>,
 }
 
 /// Liest die Eigenschaften einer Datei mit ffprobe.
@@ -142,6 +145,7 @@ pub(crate) fn parse_probe(json: &str) -> Result<MediaInfo> {
             .and_then(|s| str_of(s, "codec_name"))
             .map(String::from),
         rotation: 0,
+        container: (!format_name.is_empty()).then(|| format_name.to_string()),
     };
 
     if let Some(vs) = video {
@@ -226,6 +230,28 @@ mod tests {
         let i = parse_probe(j).unwrap();
         assert_eq!(i.kind, MediaKind::Audio);
         assert!(i.video_codec.is_none());
+    }
+
+    #[test]
+    fn container_is_the_format_name() {
+        let j = r#"{"streams":[{"codec_type":"video","codec_name":"hevc","width":8,"height":8,"avg_frame_rate":"30/1"}],
+          "format":{"format_name":"mov,mp4,m4a,3gp,3g2,mj2","duration":"2"}}"#;
+        assert_eq!(
+            parse_probe(j).unwrap().container.as_deref(),
+            Some("mov,mp4,m4a,3gp,3g2,mj2")
+        );
+        let none = r#"{"streams":[{"codec_type":"audio","codec_name":"aac"}],"format":{"duration":"1"}}"#;
+        assert!(parse_probe(none).unwrap().container.is_none());
+    }
+
+    #[test]
+    fn older_media_info_without_container_still_reads() {
+        let j = r#"{"kind":"video","durationSec":1.0,"width":4,"height":4,"fps":25.0,"hasAudio":false,"hdr":false,
+          "videoCodec":"h264","audioCodec":null,"rotation":0}"#;
+        let i: MediaInfo = serde_json::from_str(j).unwrap();
+        assert!(i.container.is_none());
+        // Ohne Angabe bleibt das Feld auch beim Schreiben weg.
+        assert!(!serde_json::to_string(&i).unwrap().contains("container"));
     }
 
     #[test]

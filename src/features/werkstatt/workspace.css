@@ -60,6 +60,31 @@
 .bin-proxy { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-2); margin-top: 4px; }
 .bin-proxy progress { flex: 1; height: 6px; accent-color: var(--accent); }
 .bin-size { margin-top: 6px; }
+.bin-item.is-selected { background: var(--surface-2); border-color: var(--line-strong); }
+.bin-item.is-selected.is-loaded { border-color: var(--accent); }
+.bin-row { display: flex; align-items: center; gap: 6px; }
+.bin-row .bin-name { flex: 1; min-width: 0; }
+.werkstatt .bin-info { width: 22px; height: 22px; }
+.werkstatt .bin-info svg { width: 13px; height: 13px; }
+/* Medienart: Text plus Farbe (nie nur Farbe) */
+.bin-kind {
+  padding: 0 6px; border: 1px solid currentColor; border-radius: var(--r-pill); font-size: 12px; font-weight: 600; line-height: 16px;
+}
+.bin-kind.is-video { color: var(--sig-info); }
+.bin-kind.is-image { color: var(--sig-date); }
+.bin-kind.is-audio { color: var(--good); }
+
+/* Medien-Info */
+.mi-name { font-weight: 650; margin-bottom: 10px; overflow-wrap: anywhere; }
+.mi-facts { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.mi-facts > div { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); gap: 12px; align-items: baseline; }
+.mi-facts dt { font-size: 12px; color: var(--muted); }
+.mi-facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.mi-raw { margin-left: 8px; font-size: 12px; color: var(--muted); }
+.mi-path { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.mi-reveal { margin-top: 6px; }
+.mi-reveal svg { width: 13px; height: 13px; }
+.mi-hint { margin-top: 12px; font-size: 12px; color: var(--muted); }
 
 /* Inspektor */
 .insp { padding: 10px 12px; flex: 1; }

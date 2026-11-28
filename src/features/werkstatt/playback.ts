@@ -24,8 +24,52 @@ type AudioNode_ = { el: HTMLAudioElement; gain: GainNode | null; source: MediaEl
 
 /** Prüfintervall für Aufräumen der Zwischenspeicher während der Wiedergabe (ms). */
 const PRUNE_EVERY_MS = 5000;
+/** Erreicht ein `<video>` in dieser Zeit kein `loadeddata`, gilt die Quelle als hier nicht abspielbar (ms). */
+export const LOAD_TIMEOUT_MS = 4000;
+/** `MediaError.code`, bei denen die Vorschau auf den Proxy wechselt (DECODE, SRC_NOT_SUPPORTED). */
+const UNPLAYABLE = new Set([3, 4]);
+
+/** Freigegebene Elemente melden nichts mehr (Abbruch beim Entladen ist kein Fehler); ihr Zeitlimit endet. */
+const released = new WeakSet<TexSource>();
+const loadTimers = new WeakMap<TexSource, ReturnType<typeof setTimeout>>();
+
+/** Abspielbarkeit der Vorschau-Dateien eines Mediums; `request` = angeforderter Proxy (Rückfall). */
+type SourceHealth = {
+  original: 'unknown' | 'ok' | 'failed';
+  proxy: 'unknown' | 'ok' | 'failed';
+  request: 'none' | 'pending' | 'done' | 'failed';
+};
+
+/**
+ * Welche Datei die Vorschau eines Mediums zeigt: der Proxy, sobald es einen gibt, sonst das Original. Spielt der Proxy
+ * nicht (z. B. Datei gelöscht), versucht sie das Original. Der Export nutzt immer das Original.
+ */
+function previewRole(m: MediaItem, h: SourceHealth | undefined): 'original' | 'proxy' {
+  if (!m.proxyPath) return 'original';
+  return h?.proxy === 'failed' && h.original !== 'failed' ? 'original' : 'proxy';
+}
+const previewPath = (m: MediaItem, h: SourceHealth | undefined): string => (previewRole(m, h) === 'proxy' && m.proxyPath ? m.proxyPath : m.path);
+
+/** Hinweis im Monitor: `info` = Vorschau nutzt den Proxy, `error` = nichts spielt (mit Dateinamen). */
+export type PreviewNotice = { tone: 'info' | 'error'; text: string };
+
+/** Hinweis zu einem Medium aus seinem Zustand (oder `null`, wenn alles normal läuft). */
+export function previewNotice(m: MediaItem, h: SourceHealth | undefined): PreviewNotice | null {
+  if (!h) return null;
+  if (m.kind === 'image') return h.original === 'failed' ? { tone: 'error', text: `Vorschau nicht möglich: „${m.name}“ lässt sich hier nicht anzeigen.` } : null;
+  if (m.proxyPath) {
+    if (h.proxy === 'failed' && h.original === 'failed') return { tone: 'error', text: `Vorschau nicht möglich: „${m.name}“ spielt weder im Original noch als Proxy.` };
+    if (h.proxy === 'failed') return { tone: 'info', text: 'Proxy lässt sich nicht abspielen – Vorschau nutzt das Original' };
+    return h.original === 'failed' ? { tone: 'info', text: 'Vorschau nutzt Proxy (Original lässt sich hier nicht abspielen)' } : null;
+  }
+  if (h.original !== 'failed') return null;
+  if (h.request === 'pending' || h.request === 'done') return { tone: 'info', text: 'Original lässt sich hier nicht abspielen – Proxy wird erstellt …' };
+  return { tone: 'error', text: `Vorschau nicht möglich: „${m.name}“ spielt hier nicht, und der Proxy ließ sich nicht erstellen.` };
+}
 
 function releaseVideo(el: TexSource): void {
+  released.add(el);
+  clearTimeout(loadTimers.get(el));
   if (el instanceof HTMLVideoElement) {
     el.pause();
     el.removeAttribute('src');
@@ -47,6 +91,8 @@ export type FrameListener = (frame: number) => void;
 /**
  * Wiedergabe-Motor: Zeitgeber, ein stummes `<video>` je Medium, Ton über `HTMLAudioElement` →
  * WebAudio-`GainNode` je Clip. Was zu sehen/hören ist, entscheidet allein `resolveFrame`.
+ * Spielt ein Original hier nicht (MediaError DECODE/SRC_NOT_SUPPORTED oder kein Bild nach `LOAD_TIMEOUT_MS`),
+ * fordert der Motor über `onNeedProxy` einen H.264-Proxy an und zeigt ihn, sobald er da ist; `notice` sagt es dem Monitor.
  * Enthält kein React.
  */
 export class PlaybackEngine {
@@ -60,7 +106,15 @@ export class PlaybackEngine {
   private videos = new Pool<TexSource>((url) => this.createVideoOrImage(url), releaseVideo);
   private audios = new Pool<AudioNode_>((url) => this.createAudio(url), releaseAudio);
   private slotOf = new Map<string, { mediaId: string; slot: number }>();
-  private pendingKind: 'video' | 'image' = 'video';
+  /** Was das nächste Element des Pools wird (der Pool kennt nur die URL). */
+  private pending: { kind: 'video' | 'image'; mediaId: string; role: 'original' | 'proxy' } = { kind: 'video', mediaId: '', role: 'original' };
+  private health = new Map<string, SourceHealth>();
+  private _notice: PreviewNotice | null = null;
+  /**
+   * Fordert einen Proxy für ein Medium an, dessen Original hier nicht spielt; `true`, sobald er im Projekt steht.
+   * Ohne Handler bleibt es beim Hinweis.
+   */
+  onNeedProxy: ((m: MediaItem) => Promise<boolean>) | null = null;
   private lastClips: unknown = null;
   private lastPrune = 0;
   private _canvas: HTMLCanvasElement;
@@ -117,6 +171,10 @@ export class PlaybackEngine {
   markBlocked(): void {
     this._blocked = true;
     this.invalidate();
+  }
+  /** Hinweis zur Vorschau der gerade sichtbaren Medien (Proxy-Rückfall oder Fehler), sonst `null`. */
+  get notice(): PreviewNotice | null {
+    return this._notice;
   }
 
   // ---- Zustand ----
@@ -251,14 +309,20 @@ export class PlaybackEngine {
   }
 
   private createVideoOrImage(url: string): TexSource {
+    const { kind, mediaId, role } = this.pending;
     const wake = () => this.invalidate();
-    if (this.pendingKind === 'image') {
+    if (kind === 'image') {
       const img = new Image();
       img.crossOrigin = 'anonymous';
-      img.addEventListener('load', wake);
+      img.addEventListener('load', () => {
+        this.report(img, mediaId, role, 'ok');
+        wake();
+      });
+      img.addEventListener('error', () => this.report(img, mediaId, role, 'failed'));
       img.src = url;
       return img;
     }
+    // Stumm: Der Ton läuft über eigene Audio-Elemente und WebAudio (Pegel je Clip); inline, ganz vorladen.
     const v = document.createElement('video');
     v.crossOrigin = 'anonymous';
     v.muted = true;
@@ -266,14 +330,77 @@ export class PlaybackEngine {
     v.playsInline = true;
     v.preload = 'auto';
     for (const ev of ['seeked', 'loadeddata', 'canplay']) v.addEventListener(ev, wake);
+    v.addEventListener('loadeddata', () => {
+      clearTimeout(loadTimers.get(v));
+      this.report(v, mediaId, role, 'ok');
+    });
+    v.addEventListener('error', () => {
+      if (!UNPLAYABLE.has(v.error?.code ?? 0)) return;
+      clearTimeout(loadTimers.get(v));
+      this.report(v, mediaId, role, 'failed');
+    });
+    loadTimers.set(
+      v,
+      setTimeout(() => {
+        if (v.readyState < 2) this.report(v, mediaId, role, 'failed');
+      }, LOAD_TIMEOUT_MS),
+    );
     v.src = url;
     return v;
   }
 
+  private healthOf(mediaId: string): SourceHealth {
+    let h = this.health.get(mediaId);
+    if (!h) this.health.set(mediaId, (h = { original: 'unknown', proxy: 'unknown', request: 'none' }));
+    return h;
+  }
+
+  /**
+   * Ein Element meldet, ob es spielt. Ein Original, das nicht spielt, löst einmal die Proxy-Anforderung aus.
+   * Ein später doch noch geladenes Original (nur das Zeitlimit war knapp) gilt wieder als in Ordnung.
+   */
+  private report(el: TexSource, mediaId: string, role: 'original' | 'proxy', state: 'ok' | 'failed'): void {
+    if (this.disposed || released.has(el)) return;
+    const h = this.healthOf(mediaId);
+    if (h[role] === state) return;
+    h[role] = state;
+    if (role === 'original' && state === 'failed') this.requestProxy(mediaId);
+    this.invalidate();
+  }
+
+  private requestProxy(mediaId: string): void {
+    const h = this.healthOf(mediaId);
+    const m = this.getMedia().find((x) => x.id === mediaId);
+    if (!m || h.request !== 'none' || m.proxyPath) return;
+    if (m.kind !== 'video' || !this.onNeedProxy) {
+      h.request = 'failed';
+      return;
+    }
+    h.request = 'pending';
+    const settle = (ok: boolean) => {
+      if (this.disposed) return;
+      h.request = ok ? 'done' : 'failed';
+      this.invalidate();
+    };
+    this.onNeedProxy(m).then(settle, () => settle(false));
+  }
+
   private sourceFor(m: MediaItem, slot: number, now: number): TexSource | null {
     if (m.kind === 'audio') return null;
-    this.pendingKind = m.kind === 'image' ? 'image' : 'video';
-    return this.videos.get(`${m.id}#${slot}`, this.backend.mediaUrl(m.proxyPath ?? m.path), now);
+    const h = this.health.get(m.id);
+    this.pending = { kind: m.kind === 'image' ? 'image' : 'video', mediaId: m.id, role: previewRole(m, h) };
+    return this.videos.get(`${m.id}#${slot}`, this.backend.mediaUrl(previewPath(m, h)), now);
+  }
+
+  /** Erster Hinweis unter den sichtbaren Medien; Fehler gehen vor. Gleicher Text = gleiches Objekt (keine unnötigen Neuzeichnungen). */
+  private updateNotice(visible: MediaItem[]): void {
+    let next: PreviewNotice | null = null;
+    for (const m of visible) {
+      const n = previewNotice(m, this.health.get(m.id));
+      if (n && (!next || (n.tone === 'error' && next.tone !== 'error'))) next = n;
+    }
+    const cur = this._notice;
+    if (next?.text !== cur?.text || next?.tone !== cur?.tone) this._notice = next;
   }
 
   private syncVideo(el: HTMLVideoElement, sourceTime: number, fps: number): void {
@@ -299,8 +426,10 @@ export class PlaybackEngine {
     const used = new Set<string>();
     const slots = assignSlots(r.layers, this.slotOf);
     this.slotOf = new Map(r.layers.map((l) => [l.clipId, { mediaId: l.mediaId, slot: slots.get(l.clipId) ?? 0 }]));
+    const visible: MediaItem[] = [];
     for (const l of r.layers) {
       const m = media.get(l.mediaId);
+      if (m && !visible.includes(m)) visible.push(m);
       const slot = slots.get(l.clipId) ?? 0;
       const el = m ? this.sourceFor(m, slot, now) : null;
       if (!el) continue;
@@ -314,6 +443,7 @@ export class PlaybackEngine {
       const params = seq.clips.find((c: Clip) => c.id === t.clipId)?.title;
       if (params) list.titles.push({ key: t.clipId, params, alpha: t.alpha });
     }
+    this.updateNotice(visible);
     this.syncAudio(r.audio, media, seq.fps, now);
     this.preview.draw(list);
     this.maybePrune(seq, media, now);
@@ -373,7 +503,7 @@ export class PlaybackEngine {
   }
 
   private audioFor(clipId: string, m: MediaItem, now: number): AudioNode_ {
-    return this.audios.get(clipId, this.backend.mediaUrl(m.proxyPath ?? m.path), now);
+    return this.audios.get(clipId, this.backend.mediaUrl(previewPath(m, this.health.get(m.id))), now);
   }
 
   private syncAudio(entries: ResolvedAudio[], media: Map<string, MediaItem>, fps: number, now: number): void {
@@ -453,6 +583,12 @@ export class SourceEngine extends PlaybackEngine {
     this.holder.item = item;
     this.holder.seq = item ? sourceSequence(item) : null;
     this.seek(0);
+  }
+  /** Neuer Stand desselben Mediums (z. B. Proxy fertig): Position und Marken bleiben. */
+  refresh(item: MediaItem): void {
+    if (this.holder.item?.id !== item.id || this.holder.item === item) return;
+    this.holder.item = item;
+    this.invalidate();
   }
   setIn(frame: number | null = this.frame): void {
     if (this.holder.seq) this.holder.seq.inPoint = frame;

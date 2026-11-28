@@ -842,6 +842,7 @@ mod tests {
             video_codec: None,
             audio_codec: None,
             rotation: 0,
+            container: None,
         };
         assert_eq!(analysis_height(&mk(1920, 1080)), 90);
         assert_eq!(analysis_height(&mk(1080, 1920)), 284);

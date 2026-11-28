@@ -17,6 +17,7 @@ import { onKind, primaryClip } from './inspectorParts';
 import { COMMAND_IDS, bindingFor, tooltipFor, type CommandId } from './keymap';
 import { LevelMeter } from './LevelMeter';
 import { MediaBin } from './MediaBin';
+import { MediaInfoSheet } from './MediaInfoSheet';
 import { Monitor } from './Monitor';
 import { PlaybackEngine, SourceEngine, sequenceEnd } from './playback';
 import { Scopes } from './Scopes';
@@ -27,6 +28,7 @@ import { useWerkstatt, type Tool } from './uiStore';
 import { useKeymap, type KeyHandlers } from './useKeymap';
 
 const FALLBACK = newSequence({ width: 1920, height: 1080, fps: 25, name: '' }, () => 'leer');
+const closeMediaInfo = () => useWerkstatt.getState().openMediaInfo(null);
 const TOOLS: { tool: Tool; command: CommandId; icon: LucideIcon }[] = [
   { tool: 'select', command: 'tool.select', icon: MousePointer2 },
   { tool: 'razor', command: 'tool.razor', icon: Scissors },
@@ -114,6 +116,7 @@ export function Workspace({ target, heading }: { target: OpenTarget; heading: st
   const exportOpen = useWerkstatt((s) => s.exportOpen);
   const submitOpen = useWerkstatt((s) => s.submitOpen);
   const practiceOpen = useWerkstatt((s) => s.practiceOpen);
+  const mediaInfoId = useWerkstatt((s) => s.mediaInfoId);
   const project = useProject((s) => s.project);
   const navigate = useNavigate();
   const autosaveMinutes = useApp((s) => s.state?.settings.autosaveMinutes ?? DEFAULT_AUTOSAVE_MINUTES);
@@ -134,12 +137,20 @@ export function Workspace({ target, heading }: { target: OpenTarget; heading: st
     const backend = getBackend();
     const program = new PlaybackEngine(backend, previewSequence(), () => useProject.getState().project?.media ?? [], document.createElement('canvas'));
     const source = new SourceEngine(backend, document.createElement('canvas'));
+    // Spielt ein Original hier nicht, erstellt die Proxy-Warteschlange den Proxy vorrangig (der Export nutzt weiter das Original).
+    const needProxy = (m: MediaItem) => useProject.getState().requestProxy(m.id);
+    program.onNeedProxy = needProxy;
+    source.onNeedProxy = needProxy;
     setEngines({ program, source });
     // Neuer Stand oder Vorher/Nachher: neu zeichnen; kürzere Sequenz zieht den Abspielkopf mit.
     const offProject = useProject.subscribe((s, prev) => {
       if (s.seq === prev.seq && s.project?.media === prev.project?.media) return;
       if (s.seq && program.frame > sequenceEnd(s.seq)) program.seek(sequenceEnd(s.seq));
       program.invalidate();
+      // Die Quelle hält eine Kopie des Mediums: neuen Stand (z. B. fertiger Proxy) übernehmen.
+      const cur = source.item;
+      const fresh = cur && s.project?.media.find((m) => m.id === cur.id);
+      if (fresh) source.refresh(fresh);
     });
     const offUi = useWerkstatt.subscribe((s, prev) => {
       if (s.colorBypass !== prev.colorBypass || (s.colorBypass && s.selection !== prev.selection)) program.invalidate();
@@ -300,6 +311,7 @@ export function Workspace({ target, heading }: { target: OpenTarget; heading: st
       </div>
       {versionsOpen && <VersionSheet minutes={autosaveMinutes} onClose={() => setVersionsOpen(false)} />}
       {shortcutsOpen && <ShortcutOverlay onClose={() => useWerkstatt.getState().setShortcutsOpen(false)} />}
+      {mediaInfoId && <MediaInfoSheet mediaId={mediaInfoId} onClose={closeMediaInfo} />}
       {exportOpen && target.kind === 'free' && <FreeExportSheet freeProject={target.project} onClose={() => useWerkstatt.getState().setExportOpen(false)} />}
       {practiceOpen && target.kind === 'free' && <PracticeSheet freeProject={target.project} onClose={() => useWerkstatt.getState().setPracticeOpen(false)} />}
       {exportOpen && assignment && (

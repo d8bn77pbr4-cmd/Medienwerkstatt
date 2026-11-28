@@ -12,7 +12,7 @@ export const COMMAND_IDS = [
   'edit.insert', 'edit.overwrite', 'edit.addEdit', 'edit.rippleTrimPrev', 'edit.rippleTrimNext',
   'edit.rippleDelete', 'edit.lift', 'edit.link', 'edit.dissolve', 'edit.audioFade',
   'timeline.snap', 'timeline.marker', 'zoom.in', 'zoom.out', 'zoom.fit',
-  'history.undo', 'history.redo', 'file.save', 'export.open', 'help.shortcuts',
+  'history.undo', 'history.redo', 'file.save', 'export.open', 'help.shortcuts', 'media.info',
 ] as const;
 export type CommandId = (typeof COMMAND_IDS)[number];
 
@@ -72,6 +72,7 @@ export const KEYMAP: readonly KeyBinding[] = [
   T('file.save', ['s'], '⌘S', 'Sichern: speichert sofort und legt eine Version an (Save)', 'Save', { meta: true }),
   T('export.open', ['m'], '⌘M', 'Exportieren (Export)', 'Export Media', { meta: true }),
   T('help.shortcuts', ['/'], '⌘/', 'Tastenkürzel-Übersicht', 'Keyboard Shortcuts', { meta: true, loose: true }),
+  T('media.info', ['i'], '⌘I', 'Medien-Info zum gewählten Medium', 'Eigenschaften (Properties)', { meta: true }),
 ];
 
 export type KeyLike = Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>;

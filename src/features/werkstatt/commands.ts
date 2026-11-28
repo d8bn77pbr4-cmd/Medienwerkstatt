@@ -12,6 +12,7 @@ import type { MediaItem, Sequence, TrackId } from '../../domain/timeline/types';
 import { saveNow } from '../../state/autosave';
 import { useProject } from '../../state/projectStore';
 import type { CommandId } from './keymap';
+import { IMAGE_SEC } from './mediaInfo';
 import { fitZoom } from './timelineCanvas';
 import { useWerkstatt, type MonitorId } from './uiStore';
 
@@ -44,7 +45,6 @@ export type CommandCtx = {
 export const ZOOM_STEP = 1.5;
 /** Standarddauer von Überblendung und Ton-Blende: 1 s. */
 const TRANSITION_SEC = 1;
-const IMAGE_SEC = 5;
 
 const ui = () => useWerkstatt.getState();
 const project = () => useProject.getState();
@@ -213,4 +213,9 @@ export const COMMANDS: Record<CommandId, (ctx: CommandCtx) => void> = {
   'file.save': () => void saveNow('project'),
   'export.open': () => ui().setExportOpen(true),
   'help.shortcuts': () => ui().setShortcutsOpen(!ui().shortcutsOpen),
+  // Gewähltes Medium der Bibliothek, sonst das im Quell-Monitor.
+  'media.info': (ctx) => {
+    const id = ui().binSelection ?? ctx.source?.item?.id ?? null;
+    if (id && project().project?.media.some((m) => m.id === id)) ui().openMediaInfo(id);
+  },
 };

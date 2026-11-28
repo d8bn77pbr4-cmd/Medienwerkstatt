@@ -90,6 +90,7 @@ mod tests {
             video_codec: Some("hevc".into()),
             audio_codec: None,
             rotation: 0,
+            container: None,
         }
     }
 

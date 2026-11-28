@@ -281,6 +281,46 @@ describe('Medien', () => {
     expect(store().project!.media.map((m) => m.proxyPath)).toEqual(['/proxy/m0.mp4', '/proxy/m1.mp4', '/proxy/m2.mp4', '/proxy/m3.mp4', '/proxy/m4.mp4']);
   });
 
+  it('requestProxy: wartender Proxy rückt nach vorn, Aufrufer teilen den Auftrag; Ergebnis true/false', async () => {
+    const b = new MockBackend();
+    await store().open(at(assignment([film()])), b);
+    const started: string[] = [];
+    const release = new Map<string, (ok: boolean) => void>();
+    vi.spyOn(b, 'importMedia').mockImplementation(async (_dir, paths) =>
+      paths.map((path, i) => ({
+        id: `m${i}`, name: path, path, proxyPath: null, shotSize: null, kind: 'video' as const, durationSec: 5, width: 1920, height: 1080,
+        fps: 25, hasAudio: true, hdr: false, videoCodec: 'hevc', audioCodec: 'aac', rotation: 0,
+      })),
+    );
+    vi.spyOn(b, 'createProxy').mockImplementation((_dir, m) => {
+      started.push(m.id);
+      return new Promise<string>((res, rej) => release.set(m.id, (ok) => (ok ? res(`/proxy/${m.id}.mp4`) : rej(new Error('ffmpeg')))));
+    });
+    await store().import(['/a.mov', '/b.mov', '/c.mov', '/d.mov']);
+    expect(store().proxyQueue).toEqual(['m2', 'm3']);
+    // Die Vorschau kann m3 nicht abspielen: m3 kommt vor m2.
+    const first = store().requestProxy('m3');
+    const second = store().requestProxy('m3');
+    expect(store().proxyQueue).toEqual(['m3', 'm2']);
+    release.get('m0')!(true);
+    await vi.waitFor(() => expect(started).toEqual(['m0', 'm1', 'm3']));
+    release.get('m3')!(true);
+    expect(await first).toBe(true);
+    expect(await second).toBe(true);
+    expect(store().project!.media.find((m) => m.id === 'm3')!.proxyPath).toBe('/proxy/m3.mp4');
+    // Schon vorhanden: sofort true, ohne neuen Auftrag.
+    expect(await store().requestProxy('m3')).toBe(true);
+    // Scheitert die Erstellung, meldet die Anforderung false und versucht es in dieser Sitzung nicht erneut.
+    const failing = store().requestProxy('m1');
+    release.get('m1')!(false);
+    expect(await failing).toBe(false);
+    expect(await store().requestProxy('m1')).toBe(false);
+    expect(started.filter((id) => id === 'm1')).toHaveLength(1);
+    // Kein Video / unbekannt: false.
+    expect(await store().requestProxy('nicht-da')).toBe(false);
+    release.get('m2')?.(true);
+  });
+
   it('Projekt-Einstellung Sicherheits-Limiter: standardmäßig an, Änderung wird gespeichert', async () => {
     const b = new MockBackend();
     await store().open(at(assignment([film()])), b);

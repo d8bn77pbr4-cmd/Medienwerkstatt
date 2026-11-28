@@ -1,3 +1,4 @@
+import { Info, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { PlaybackEngine } from './playback';
 import { formatTimecode } from './timecode';
@@ -20,7 +21,10 @@ const rateLabel = (r: number): string => `Wiedergabegeschwindigkeit ${Math.abs(r
 
 const mark = (f: number | null, fps: number): string => (f === null ? '–' : formatTimecode(f, fps));
 
-/** Monitor mit Bild, Zeitcode (`HH:MM:SS:FF`, Tabellenziffern), Ein-/Aus-Anzeige und Sicherheitsrahmen. */
+/**
+ * Monitor mit Bild, Zeitcode (`HH:MM:SS:FF`, Tabellenziffern), Ein-/Aus-Anzeige und Sicherheitsrahmen. Spielt ein Original
+ * hier nicht, steht darunter ruhig „Vorschau nutzt Proxy …“ bzw. eine klare Meldung mit dem Dateinamen.
+ */
 export function Monitor({ engine, label, fps, inPoint, outPoint, aspect = 16 / 9, caption }: MonitorProps) {
   const host = useRef<HTMLDivElement>(null);
   const [frame, setFrame] = useState(engine.frame);
@@ -28,6 +32,7 @@ export function Monitor({ engine, label, fps, inPoint, outPoint, aspect = 16 / 9
   const [color, setColor] = useState(engine.colorSupported);
   const [blocked, setBlocked] = useState(engine.blocked);
   const [rate, setRate] = useState(engine.rate);
+  const [notice, setNotice] = useState(engine.notice);
 
   useEffect(() => {
     const el = host.current;
@@ -48,6 +53,7 @@ export function Monitor({ engine, label, fps, inPoint, outPoint, aspect = 16 / 9
       setFrame(f);
       setBlocked(engine.blocked);
       setRate(engine.rate);
+      setNotice(engine.notice);
     });
     const offCanvas = engine.onCanvasChange(mount);
     engine.invalidate();
@@ -96,6 +102,14 @@ export function Monitor({ engine, label, fps, inPoint, outPoint, aspect = 16 / 9
           Vorschau blockiert: Medienquelle nicht freigegeben
         </p>
       )}
+      <div role="status" className="monitor-status">
+        {notice && (
+          <p className={`monitor-hint monitor-notice${notice.tone === 'error' ? ' is-error' : ''}`} data-testid="preview-notice">
+            {notice.tone === 'error' ? <TriangleAlert aria-hidden="true" /> : <Info aria-hidden="true" />}
+            {notice.text}
+          </p>
+        )}
+      </div>
     </section>
   );
 }

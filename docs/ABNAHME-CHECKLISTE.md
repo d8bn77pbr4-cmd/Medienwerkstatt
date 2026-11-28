@@ -74,6 +74,20 @@ Kriterium: Gemini: aus = keine Netzwerkverbindung; an = Vorschau + Zustimmung + 
 - [ ] Ohne Zustimmung wird nichts gesendet; mit Zustimmung erscheint die Gestaltungsbewertung im Protokoll.
 - [ ] Fehlerfall (falscher Schlüssel oder WLAN aus): Hinweis, Bewertung nach Regeln, kein Absturz, kein Punkteverlust durch den Fehler.
 
+## Wiedergabe prüfen (Phase 2)
+Hintergrund: Ein Medium mit „0:00“ und ohne Bildrate war ein Standbild, kein Video. Die Medienbibliothek zeigt die Art jetzt als Abzeichen („Video“, „Bild“, „Ton“), Bilder mit „Standbild“.
+- [ ] Echtes iPhone-Video importieren (aus „Fotos“ per „Exportieren → Unverändertes Original exportieren“ oder per AirDrop, nicht als Vorschaubild): Abzeichen „Video“, Dauer und Bildrate stehen da.
+- [ ] Clip per Doppelklick in den Quell-Monitor laden, mit Leertaste und L abspielen: Das Bild bewegt sich, der Ton läuft, der Zeitcode zählt.
+- [ ] ⌘I (oder der Info-Knopf am Medium): „Medien-Info“ zeigt Art, Container, Video- und Audiocodec, Auflösung, fps, Dauer, Drehung, Original-Pfad und „Proxy: ja“, sobald der Proxy fertig ist.
+- [ ] Eine Datei, die WebKit nicht abspielt (z. B. eine `.mkv` aus OBS): Der Monitor zeigt „Original lässt sich hier nicht abspielen – Proxy wird erstellt …“, danach „Vorschau nutzt Proxy (Original lässt sich hier nicht abspielen)“, und das Bild läuft. Der Export nutzt trotzdem das Original.
+- [ ] Bleibt das Bild stehen, im Terminal nachsehen, was ffprobe in der Datei findet (das ffprobe liegt als Sidecar neben der App-Datei):
+
+  ```
+  /Applications/Medienwerkstatt.app/Contents/MacOS/ffprobe -v error -show_entries format=format_name,duration:stream=codec_type,codec_name,width,height -of compact "<Datei>"
+  ```
+
+  Ein Video zeigt etwa `format|format_name=mov,mp4,m4a,3gp,3g2,mj2|duration=12.345` und `stream|codec_name=hevc|codec_type=video|…`. Steht dort `image2`, `png_pipe` oder `mjpeg` ohne Dauer, ist die Datei ein Standbild.
+
 ## Plattform-Punkte
 
 Nur auf dem Mac prüfbar (im Linux-Container und in Playwright nicht abgedeckt):

@@ -32,3 +32,9 @@
 .scopes figcaption { font-size: 12px; color: var(--muted); }
 .scopes canvas { display: block; background: var(--monitor, #1e1e1e); border: 1px solid var(--line); border-radius: 6px; }
 .scopes-hint { font-size: 12px; color: var(--muted); align-self: center; }
+
+/* Hinweis zum Proxy-Rückfall: ruhig (Info) oder klar (Fehler), immer Symbol + Text */
+.monitor-status:empty { display: none; }
+.monitor-notice { display: flex; align-items: flex-start; gap: 6px; line-height: 1.35; }
+.monitor-notice svg { width: 14px; height: 14px; flex: none; margin-top: 1px; }
+.monitor-notice.is-error { color: var(--sig-care); font-weight: 600; }

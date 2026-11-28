@@ -19,6 +19,8 @@ export type MediaInfo = {
   videoCodec: string | null;
   audioCodec: string | null;
   rotation: number;
+  /** Container laut ffprobe (`format_name`, z. B. „mov,mp4,m4a,3gp,3g2,mj2“). Fehlt in älteren Projekten. */
+  container?: string;
 };
 
 export type LoadResult<T> = { value: T | null; restoredFromBackup: boolean };

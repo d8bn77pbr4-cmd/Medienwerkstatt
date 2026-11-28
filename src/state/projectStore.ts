@@ -84,6 +84,12 @@ export interface ProjectStore {
    */
   open(target: OpenTarget, backend?: Backend): Promise<boolean>;
   import(paths: string[]): Promise<MediaItem[]>;
+  /**
+   * Proxy für ein Video des offenen Projekts, dessen Original in der Vorschau nicht spielt: kommt in der Warteschlange
+   * nach vorn (oder teilt den laufenden Auftrag). `true`, sobald der Proxy im Projekt steht; `false`, wenn er sich nicht
+   * erstellen lässt (in dieser Sitzung des Projekts wird es dann nicht erneut versucht).
+   */
+  requestProxy(mediaId: string): Promise<boolean>;
   setShotSize(mediaId: string, s: ShotSize | null): void;
   /** Projekt-Einstellung setzen (wird mit dem Projekt gespeichert). */
   setProjectSetting<K extends keyof ProjectSettings>(key: K, value: boolean): void;
@@ -129,8 +135,14 @@ let gesture: string | null = null;
 let inFlight: { key: string; promise: Promise<boolean> } | null = null;
 /** Zählt Öffnungen hoch: verspätete Ergebnisse eines älteren `open` werden verworfen. */
 let openToken = 0;
+/** Ein Proxy-Auftrag; `done` meldet, ob der Proxy danach im Projekt steht. */
+type ProxyJob = { dir: string; m: MediaItem; done: Promise<boolean>; finish(ok: boolean): void };
 /** Proxy-Warteschlange des offenen Projekts. */
-let proxyJobs: { dir: string; m: MediaItem }[] = [];
+let proxyJobs: ProxyJob[] = [];
+/** Wartende und laufende Aufträge (Schlüssel `dir#id`), damit eine Anforderung keinen zweiten startet. */
+let proxyActive = new Map<string, ProxyJob>();
+/** Medien, deren Proxy sich in dieser Sitzung des Projekts nicht erstellen ließ (`dir#id`). */
+let proxyFailed = new Set<string>();
 let proxyRunning = 0;
 /** Zählt Rücksetzungen hoch (nur Tests): Abschlüsse älterer Läufe zählen dann nicht mehr. */
 let proxyGen = 0;
@@ -138,6 +150,17 @@ let proxyGen = 0;
 function cancelTimer() {
   if (timer !== null) clearTimeout(timer);
   timer = null;
+}
+
+const jobKey = (dir: string, id: string) => `${dir}#${id}`;
+
+/** Wartende Aufträge verwerfen (Projektwechsel); wer auf sie wartet, erfährt `false`. */
+function dropQueuedProxies(): void {
+  for (const j of proxyJobs) {
+    proxyActive.delete(jobKey(j.dir, j.m.id));
+    j.finish(false);
+  }
+  proxyJobs = [];
 }
 
 /** Mindestform eines geladenen Projekts. */
@@ -236,7 +259,8 @@ export const useProject = create<ProjectStore>()((set, get) => {
     gesture = null;
     history = null;
     backend = b;
-    proxyJobs = [];
+    dropQueuedProxies();
+    proxyFailed = new Set();
     set({ ...EMPTY, status: 'loading', target: t, versionedRev: get().rev });
     const fresh = freshProject(t);
     if (!fresh) {
@@ -323,10 +347,17 @@ export const useProject = create<ProjectStore>()((set, get) => {
       if (get().dir !== dir) return [];
       set({ importError: null });
       commitProject((p) => ({ ...p, media: [...p.media, ...items] }));
-      for (const m of items.filter((x) => x.kind === 'video' && !x.proxyPath)) proxyJobs.push({ dir, m });
-      set({ proxyQueue: proxyJobs.filter((j) => j.dir === dir).map((j) => j.m.id) });
-      pumpProxies(b);
+      for (const m of items.filter((x) => x.kind === 'video' && !x.proxyPath)) void enqueueProxy(b, dir, m, false);
       return items;
+    },
+
+    requestProxy(mediaId) {
+      const { dir, project } = get();
+      const m = project?.media.find((x) => x.id === mediaId);
+      if (!backend || !dir || !m || m.kind !== 'video') return Promise.resolve(false);
+      if (m.proxyPath) return Promise.resolve(true);
+      if (proxyFailed.has(jobKey(dir, m.id))) return Promise.resolve(false);
+      return enqueueProxy(backend, dir, m, true);
     },
 
     async recordExport(rec) {
@@ -462,6 +493,37 @@ export const useProject = create<ProjectStore>()((set, get) => {
     },
   };
 
+  /**
+   * Stellt einen Proxy-Auftrag in die Warteschlange (`front`: vorn, z. B. weil die Vorschau ihn braucht). Ist schon einer
+   * für das Medium unterwegs, rückt er nur vor; beide Aufrufer warten auf denselben Ausgang.
+   */
+  function enqueueProxy(b: Backend, dir: string, m: MediaItem, front: boolean): Promise<boolean> {
+    const key = jobKey(dir, m.id);
+    const have = proxyActive.get(key);
+    if (have) {
+      const i = proxyJobs.indexOf(have);
+      if (front && i > 0) {
+        proxyJobs.splice(i, 1);
+        proxyJobs.unshift(have);
+        syncQueue(dir);
+      }
+      return have.done;
+    }
+    let finish: (ok: boolean) => void = () => undefined;
+    const done = new Promise<boolean>((res) => (finish = res));
+    const job: ProxyJob = { dir, m, done, finish };
+    proxyActive.set(key, job);
+    if (front) proxyJobs.unshift(job);
+    else proxyJobs.push(job);
+    syncQueue(dir);
+    pumpProxies(b);
+    return done;
+  }
+
+  function syncQueue(dir: string) {
+    if (get().dir === dir) set({ proxyQueue: proxyJobs.filter((j) => j.dir === dir).map((j) => j.m.id) });
+  }
+
   /** Startet wartende Proxy-Aufträge, bis `PROXY_CONCURRENCY` laufen. */
   function pumpProxies(b: Backend) {
     while (proxyRunning < PROXY_CONCURRENCY && proxyJobs.length > 0) {
@@ -469,7 +531,10 @@ export const useProject = create<ProjectStore>()((set, get) => {
       if (get().dir === job.dir) set({ proxyQueue: get().proxyQueue.filter((id) => id !== job.m.id) });
       proxyRunning++;
       const gen = proxyGen;
-      void makeProxy(b, job.dir, job.m).finally(() => {
+      void makeProxy(b, job.dir, job.m).then((ok) => {
+        proxyActive.delete(jobKey(job.dir, job.m.id));
+        if (!ok && get().dir === job.dir) proxyFailed.add(jobKey(job.dir, job.m.id));
+        job.finish(ok);
         if (gen !== proxyGen) return;
         proxyRunning--;
         pumpProxies(b);
@@ -477,7 +542,8 @@ export const useProject = create<ProjectStore>()((set, get) => {
     }
   }
 
-  async function makeProxy(b: Backend, dir: string, m: MediaItem) {
+  /** Erstellt den Proxy; `true`, wenn er danach im (noch offenen) Projekt steht. Wirft nie. */
+  async function makeProxy(b: Backend, dir: string, m: MediaItem): Promise<boolean> {
     const progress = (v: number) => {
       if (get().dir !== dir) return;
       set({ proxyProgress: { ...get().proxyProgress, [m.id]: Math.max(0, Math.min(1, v)) } });
@@ -487,9 +553,12 @@ export const useProject = create<ProjectStore>()((set, get) => {
       const proxy = await b.createProxy(dir, m, progress);
       if (get().dir === dir && proxy && proxy !== m.path) {
         commitProject((p) => ({ ...p, media: p.media.map((x) => (x.id === m.id ? { ...x, proxyPath: proxy } : x)) }));
+        return true;
       }
+      return false;
     } catch {
       // Ohne Proxy spielt die Vorschau das Original.
+      return false;
     } finally {
       if (get().dir === dir) {
         const rest = { ...get().proxyProgress };
@@ -519,7 +588,9 @@ export function resetProjectForTests(): void {
   gesture = null;
   inFlight = null;
   openToken++;
-  proxyJobs = [];
+  dropQueuedProxies();
+  proxyActive = new Map();
+  proxyFailed = new Set();
   proxyRunning = 0;
   proxyGen++;
   saving = null;
