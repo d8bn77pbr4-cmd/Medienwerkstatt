@@ -60,3 +60,34 @@ Maßnahmen:
   - Quellen, Notizen und Versionen;
   - direkte Verknüpfung mit Projekten in beide Richtungen und schnelles Hin- und Herspringen.
   - Kein kostenpflichtiger API-Schlüssel nötig, Gemini bleibt optional.
+
+## 2c Detail: App-Sammlung und Bildprogramm „Bild“ (Stand 2026-11-28)
+Die Werkstatt bekommt eine App-Leiste mit diesen Einträgen:
+- **Schnitt**
+- **Bild**
+- **Motion** und **Ton**, beide vorerst „Bald“
+
+Jedes Projekt gehört zu einer App. „Neues Projekt“ fragt zuerst nach der App. Die Projektübersicht zeigt die App als Marke und kann danach filtern.
+
+Das **Bild**-Programm ist Photoshop-artig, mit eigenem Design. Die Kürzel folgen Photoshop. Es kommt in drei Schritten.
+
+**D: Grundgerüst**
+- Dokument mit Größe, Auflösung und Hintergrund. Vorlagen:
+  - YouTube-Thumbnail 1280×720
+  - Instagram 1080×1080 und 1080×1350
+  - Story 1080×1920
+  - Plakat A4 bei 150 ppi
+- Ebenen: Pixel, Text und Form. Je Ebene: Deckkraft, Sichtbarkeit und Sperren; Reihenfolge per Ziehen.
+- Werkzeuge: Verschieben (V), Auswahlrechteck und -ellipse (M), Lasso (L), Pinsel (B), Radiergummi (E), Füllen und Verlauf (G), Text (T), Rechteck und Ellipse (U), Freistellen (C), Pipette (I), Hand (H/Leertaste), Zoom (Z/⌘+/⌘−/⌘0)
+- Vorder- und Hintergrundfarbe mit D/X, Pinselgröße mit [ ]
+- Bearbeiten: Protokoll (Undo/Redo); Speichern als eigenes Format im Projektordner; Bild platzieren (Import); Export als PNG oder JPG
+
+**E: Korrekturen und Masken**
+- Einstellungsebenen: Helligkeit/Kontrast, Tonwertkorrektur, Gradationskurven, Farbton/Sättigung, Schwarzweiß, Belichtung
+- Ebenenmasken zum Malen
+- Füllmethoden: Normal, Multiplizieren, Negativ multiplizieren, Ineinanderkopieren, Weiches Licht, Hartes Licht, Farbig abwedeln, Farbig nachbelichten, Differenz, Farbe, Luminanz
+- Frei transformieren (⌘T), Auswahl umkehren (⇧⌘I), Zauberstab (W), Kopierstempel (S)
+
+**F: Verzahnung**
+- Bild-Export direkt in ein Schnitt-Projekt, z. B. als Titelgrafik oder Thumbnail
+- Später: Chef-Feedback für Bilder (Auflösung, Kontrast, Lesbarkeit von Text) und Bild-Aufträge
