@@ -4,10 +4,15 @@ import { getBackend } from '../../backend';
 import type { ShotSize } from '../../domain/assignments/types';
 import type { MediaItem } from '../../domain/timeline/types';
 import { useProject } from '../../state/projectStore';
+import { mediaDragSource } from './mediaDrag';
 import { KIND_LABEL, fmtDuration, fmtFps } from './mediaInfo';
 import { useWerkstatt } from './uiStore';
 
 const EMPTY: MediaItem[] = [];
+/** Tooltip am Medium: Laden, Ziehen und die Tastatur-Wege (für alle, die nicht ziehen). */
+const ITEM_TIP =
+  'Doppelklick oder Eingabe: in den Quell-Monitor laden. Ziehen: in die Timeline (Überschreiben, mit ⌘ Einfügen) oder in den Quell-Monitor. ' +
+  'Per Tastatur: laden, dann „,“ Einfügen oder „.“ Überschreiben am Abspielkopf.';
 
 /** Einstellungsgrößen wie Profis ihr Material beschriften (Spec §9.2). */
 export const SHOT_SIZES: { id: ShotSize; label: string }[] = [
@@ -48,6 +53,7 @@ export function MediaBin({ seqFps, loadedId, onLoad }: Props) {
   const setShotSize = useProject((s) => s.setShotSize);
   const [busy, setBusy] = useState(false);
   const [over, setOver] = useState(false);
+  const dragMode = getBackend().inPageDrag;
 
   useEffect(() => getBackend().onFileDrop({ over: setOver, drop: (paths) => void importPaths(paths) }), [importPaths]);
 
@@ -74,8 +80,9 @@ export function MediaBin({ seqFps, loadedId, onLoad }: Props) {
           <TriangleAlert aria-hidden="true" /> Import fehlgeschlagen: {importError}
         </p>
       )}
+      <div role="status">{over && <p className="bin-drop">Loslassen zum Importieren</p>}</div>
       {media.length === 0 ? (
-        <p className="bin-empty">Noch keine Medien. Importiere Clips von der Platte{over ? '' : ' oder ziehe sie hierher'}.</p>
+        <p className="bin-empty">Noch keine Medien. Importiere Clips von der Platte{over ? '' : ' oder ziehe sie aus dem Finder hierher'}.</p>
       ) : (
         <ul className="bin-list" role="list">
           {media.map((m) => {
@@ -84,46 +91,49 @@ export function MediaBin({ seqFps, loadedId, onLoad }: Props) {
             const needsSize = m.kind !== 'audio';
             return (
               <li key={m.id} className={`bin-item${loadedId === m.id ? ' is-loaded' : ''}${selected === m.id ? ' is-selected' : ''}`}>
-                <div className="bin-row">
-                  <button
-                    type="button"
-                    className="bin-name"
-                    aria-current={selected === m.id ? 'true' : undefined}
-                    title="Doppelklick oder Eingabe: in den Quell-Monitor laden"
-                    onFocus={() => useWerkstatt.getState().selectMedia(m.id)}
-                    onClick={() => useWerkstatt.getState().selectMedia(m.id)}
-                    onDoubleClick={() => onLoad(m)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        onLoad(m);
-                      }
-                    }}
-                  >
-                    {m.name}
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn bin-info"
-                    aria-label={`Medien-Info zu ${m.name}`}
-                    title="Medien-Info (⌘I)"
-                    onClick={() => useWerkstatt.getState().openMediaInfo(m.id)}
-                  >
-                    <Info aria-hidden="true" />
-                  </button>
-                </div>
-                <p className="bin-meta">
-                  <span className={`bin-kind is-${m.kind}`} data-testid="media-kind">
-                    {KIND_LABEL[m.kind]}
-                  </span>
-                  <span>{m.kind === 'image' ? 'Standbild' : fmtDuration(m.durationSec)}</span>
-                  {m.kind !== 'audio' && (
-                    <span>
-                      {m.width}×{m.height}
-                      {m.fps ? ` · ${fmtFps(m.fps)} fps` : ''}
+                <div className="bin-grab" data-testid="bin-drag" {...mediaDragSource(m, dragMode)}>
+                  <div className="bin-row">
+                    <button
+                      type="button"
+                      className="bin-name"
+                      aria-current={selected === m.id ? 'true' : undefined}
+                      title={ITEM_TIP}
+                      onFocus={() => useWerkstatt.getState().selectMedia(m.id)}
+                      onClick={() => useWerkstatt.getState().selectMedia(m.id)}
+                      onDoubleClick={() => onLoad(m)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          onLoad(m);
+                        }
+                      }}
+                    >
+                      {m.name}
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn bin-info"
+                      data-no-drag
+                      aria-label={`Medien-Info zu ${m.name}`}
+                      title="Medien-Info (⌘I)"
+                      onClick={() => useWerkstatt.getState().openMediaInfo(m.id)}
+                    >
+                      <Info aria-hidden="true" />
+                    </button>
+                  </div>
+                  <p className="bin-meta">
+                    <span className={`bin-kind is-${m.kind}`} data-testid="media-kind">
+                      {KIND_LABEL[m.kind]}
                     </span>
-                  )}
-                </p>
+                    <span>{m.kind === 'image' ? 'Standbild' : fmtDuration(m.durationSec)}</span>
+                    {m.kind !== 'audio' && (
+                      <span>
+                        {m.width}×{m.height}
+                        {m.fps ? ` · ${fmtFps(m.fps)} fps` : ''}
+                      </span>
+                    )}
+                  </p>
+                </div>
                 {p !== undefined ? (
                   <label className="bin-proxy">
                     <span>Proxy {Math.round(p * 100)} %</span>

@@ -119,16 +119,30 @@ export class TauriBackend implements Backend {
   revealInFinder(path: string): Promise<void> {
     return call('reveal_in_finder', { path });
   }
+  readonly inPageDrag = 'pointer' as const;
+  /**
+   * Tauri v2: `getCurrentWebview().onDragDropEvent` (Ereignisse `tauri://drag-enter|over|drop|leave`), braucht
+   * `dragDropEnabled: true` am Fenster. Ohne Pfade (Ziehen innerhalb der Seite, markierter Text) ist es kein Datei-Drop:
+   * keine Import-Fläche, kein Import.
+   */
   onFileDrop(h: { over(on: boolean): void; drop(paths: string[]): void }): () => void {
     let off: (() => void) | null = null;
     let closed = false;
+    let files = false;
     void import('@tauri-apps/api/webview')
       .then(({ getCurrentWebview }) =>
         getCurrentWebview().onDragDropEvent((e) => {
           const p = e.payload;
-          if (p.type === 'enter' || p.type === 'over') h.over(true);
-          else if (p.type === 'leave') h.over(false);
-          else {
+          if (p.type === 'enter') {
+            files = p.paths.length > 0;
+            h.over(files);
+          } else if (p.type === 'over') {
+            if (files) h.over(true);
+          } else if (p.type === 'leave') {
+            files = false;
+            h.over(false);
+          } else {
+            files = false;
             h.over(false);
             if (p.paths.length) h.drop(p.paths);
           }

@@ -46,7 +46,29 @@
 
 /* Medienbibliothek */
 .bin { padding: 10px 12px; min-height: 100%; }
+.bin { position: relative; }
 .bin.is-over { outline: 2px dashed var(--accent); outline-offset: -6px; }
+.bin-drop {
+  position: absolute; left: 12px; right: 12px; bottom: 14px; z-index: 2; padding: 8px 10px; text-align: center; pointer-events: none;
+  font-size: 13px; font-weight: 600; color: var(--ink); background: var(--surface-2); border: 1px solid var(--accent); border-radius: 8px;
+}
+.bin-grab { cursor: grab; touch-action: none; }
+.bin-grab .bin-name { cursor: inherit; }
+/* Zieh-Etikett (nur Zeiger-Weg im Tauri-Fenster); folgt dem Zeiger per transform, ohne Übergang */
+.mw-drag-ghost {
+  position: fixed; left: 0; top: 0; z-index: 60; max-width: 240px; padding: 4px 10px; pointer-events: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600;
+  color: var(--ink); background: var(--surface-2); border: 1px solid var(--accent); border-radius: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.mw-drag-ghost.is-refused { opacity: 0.55; border-color: var(--line-strong); }
+/* Quell-Monitor als Ablageziel */
+.ws-monitor { position: relative; }
+.ws-monitor.is-drop .monitor-surround { outline: 2px dashed var(--accent); outline-offset: -4px; }
+.ws-drop-label {
+  position: absolute; left: 50%; top: 40%; z-index: 2; transform: translateX(-50%); pointer-events: none; white-space: nowrap;
+  padding: 6px 12px; font-size: 13px; font-weight: 600; color: var(--ink); background: var(--surface-2); border: 1px solid var(--accent); border-radius: 8px;
+}
 .ws-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .bin-empty { color: var(--muted); font-size: 13px; }
 .bin-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
@@ -141,7 +163,15 @@
 .tl-toggle svg { width: 13px; height: 13px; }
 .tl-target[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .tl-toggle[aria-pressed='true'] { color: var(--sig-care); border-color: var(--sig-care); }
-.tl-canvas { flex: 1; min-width: 0; overflow: hidden; }
+.tl-canvas { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+/* Ablage-Hinweis an der Linie (springt mit dem Zeiger, keine Animation) */
+.tl-drop-hint {
+  position: absolute; top: 3px; z-index: 2; display: flex; flex-direction: column; gap: 1px; padding: 3px 8px;
+  transform: translateX(8px); pointer-events: none; white-space: nowrap; font-size: 12px; line-height: 1.3;
+  color: var(--ink-2); background: var(--surface); border: 1px solid var(--accent); border-radius: 6px;
+}
+.tl-drop-hint.is-left { transform: translateX(calc(-100% - 8px)); }
+.tl-drop-main { color: var(--ink); font-weight: 600; }
 .tl-canvas canvas { display: block; touch-action: none; }
 /* Zugängliche Clip-Liste: unsichtbar, beim Tastaturfokus als Liste über der Timeline */
 .tl-clips {

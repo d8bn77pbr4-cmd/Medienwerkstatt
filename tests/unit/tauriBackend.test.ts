@@ -24,6 +24,22 @@ vi.mock('@tauri-apps/api/event', () => ({
   }),
 }));
 
+/** Tauri v2: `getCurrentWebview().onDragDropEvent` – der Test spielt die Nutzlasten der Ereignisse nach. */
+type DragPayload = { type: 'enter'; paths: string[] } | { type: 'over' } | { type: 'drop'; paths: string[] } | { type: 'leave' };
+let dragHandler: ((e: { payload: DragPayload }) => void) | null = null;
+let dragUnlistened = 0;
+vi.mock('@tauri-apps/api/webview', () => ({
+  getCurrentWebview: () => ({
+    onDragDropEvent: async (cb: (e: { payload: DragPayload }) => void) => {
+      dragHandler = cb;
+      return () => {
+        dragUnlistened++;
+        dragHandler = null;
+      };
+    },
+  }),
+}));
+
 import { TauriBackend } from '../../src/backend/TauriBackend';
 import type { AppState, Assignment, MediaItem, Project } from '../../src/backend/types';
 import { projectFolderFor } from '../../src/domain/assignments/naming';
@@ -171,6 +187,32 @@ describe('TauriBackend', () => {
 
   it('mediaUrl nutzt convertFileSrc', () => {
     expect(new TauriBackend().mediaUrl('/a b.mov')).toBe('asset://localhost/' + encodeURIComponent('/a b.mov'));
+  });
+
+  it('Datei-Drop aus dem Finder: Fläche nur bei Dateien, Import beim Loslassen; Ziehen in der Seite (ohne Pfade) bleibt still', async () => {
+    const b = new TauriBackend();
+    expect(b.inPageDrag).toBe('pointer');
+    const over: boolean[] = [];
+    const drops: string[][] = [];
+    const off = b.onFileDrop({ over: (on) => over.push(on), drop: (p) => drops.push(p) });
+    await vi.waitFor(() => expect(dragHandler).not.toBeNull());
+    const send = (payload: DragPayload) => dragHandler!({ payload });
+    send({ type: 'enter', paths: ['/Users/x/IMG_0042.MOV'] });
+    send({ type: 'over' });
+    send({ type: 'drop', paths: ['/Users/x/IMG_0042.MOV'] });
+    expect(over).toEqual([true, true, false]);
+    expect(drops).toEqual([['/Users/x/IMG_0042.MOV']]);
+    over.length = 0;
+    send({ type: 'enter', paths: [] });
+    send({ type: 'over' });
+    send({ type: 'drop', paths: [] });
+    expect(over).toEqual([false, false]);
+    expect(drops).toHaveLength(1);
+    send({ type: 'enter', paths: ['/a.mov'] });
+    send({ type: 'leave' });
+    expect(over.slice(-2)).toEqual([true, false]);
+    off();
+    expect(dragUnlistened).toBe(1);
   });
 
   it('behandelt einen ungültigen Zustand wie einen fehlenden', async () => {

@@ -93,7 +93,10 @@ Hintergrund: Ein Medium mit „0:00“ und ohne Bildrate war ein Standbild, kein
 Nur auf dem Mac prüfbar (im Linux-Container und in Playwright nicht abgedeckt):
 
 - [ ] Vorschau zeigt Bild und Ton aus dem Projektordner (Asset-Protokoll, CORS)
-- [ ] Werkstatt: Dateien aus dem Finder auf das Fenster ziehen importiert sie (Drag & Drop nur im Tauri-Fenster)
+- [ ] Werkstatt: Dateien aus dem Finder auf das Fenster ziehen importiert sie (Drag & Drop nur im Tauri-Fenster); während des Ziehens zeigt die Medienbibliothek „Loslassen zum Importieren“, Verlassen des Fensters nimmt den Hinweis weg
+- [ ] Werkstatt: Medium aus der Medienbibliothek in die Timeline ziehen (im Tauri-Fenster über Zeiger-Ereignisse, siehe `mediaDrag.ts`): Ein Etikett mit dem Namen folgt dem Zeiger, an der Ablage-Linie steht „Überschreiben · V1 + A1 · Zeit“; mit gedrückter ⌘-Taste wechselt es sofort auf „Einfügen“. Loslassen legt Bild und Ton verknüpft ab, ⌘Z nimmt alles in einem Schritt zurück
+- [ ] Werkstatt: Medium auf den Quell-Monitor ziehen lädt es dort (wie Doppelklick); Esc während des Ziehens bricht ab
+- [ ] Werkstatt: Markierten Text im Fenster ziehen zeigt keine Import-Fläche und importiert nichts
 - [ ] Werkstatt: ⌘M (Export), ⌘D (Überblendung), ⌘L und ⌘K erreichen die Werkstatt und werden nicht vom macOS-Menü (Fenster minimieren, Lesezeichen) abgefangen
 - [ ] Werkstatt: Import eines iPhone-Clips zeigt Proxy-Fortschritt, HDR-Hinweis „Am Handy HDR-Video ausschalten“ und die Bildraten-Warnung bei 30 fps in einer 25-fps-Sequenz
 - [ ] Werkstatt: Pegelanzeige schlägt beim Abspielen aus (WebAudio-Analyser am Asset-Protokoll)

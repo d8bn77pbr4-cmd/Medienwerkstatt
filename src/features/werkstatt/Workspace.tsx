@@ -17,6 +17,7 @@ import { onKind, primaryClip } from './inspectorParts';
 import { COMMAND_IDS, bindingFor, tooltipFor, type CommandId } from './keymap';
 import { LevelMeter } from './LevelMeter';
 import { MediaBin } from './MediaBin';
+import { useDropTarget } from './mediaDrag';
 import { MediaInfoSheet } from './MediaInfoSheet';
 import { Monitor } from './Monitor';
 import { PlaybackEngine, SourceEngine, sequenceEnd } from './playback';
@@ -126,6 +127,8 @@ export function Workspace({ target, heading }: { target: OpenTarget; heading: st
   const [scopes, setScopes] = useState(false);
   const binRef = useRef<HTMLDivElement>(null);
   const tlRef = useRef<HTMLDivElement>(null);
+  const [srcEl, setSrcEl] = useState<HTMLDivElement | null>(null);
+  const [srcDrop, setSrcDrop] = useState(false);
   const assignment = target.kind === 'assignment' ? target.assignment : null;
   const spec = assignment?.deliverables.find((d) => d.kind === 'video' && d.videoSpec)?.videoSpec ?? null;
   const key = targetKey(target);
@@ -192,6 +195,21 @@ export function Workspace({ target, heading }: { target: OpenTarget; heading: st
     useWerkstatt.getState().setSourceMarks({ in: null, out: null });
     useWerkstatt.getState().setActiveMonitor('source');
   };
+  // Medium aus der Bibliothek auf den Quell-Monitor ziehen = wie Doppelklick.
+  const mediaById = (id: string) => useProject.getState().project?.media.find((m) => m.id === id) ?? null;
+  useDropTarget(srcEl, {
+    over: (p) => {
+      const ok = mediaById(p.mediaId) !== null;
+      setSrcDrop(ok);
+      return ok;
+    },
+    leave: () => setSrcDrop(false),
+    drop: (p) => {
+      setSrcDrop(false);
+      const m = mediaById(p.mediaId);
+      if (m) loadSource(m);
+    },
+  });
 
   return (
     <main className="main werkstatt">
@@ -270,14 +288,21 @@ export function Workspace({ target, heading }: { target: OpenTarget; heading: st
             {engines && (
               <>
                 <div
-                  className={`ws-monitor${active === 'source' ? ' is-active' : ''}`}
+                  className={`ws-monitor${active === 'source' ? ' is-active' : ''}${srcDrop ? ' is-drop' : ''}`}
+                  ref={setSrcEl}
+                  data-testid="source-drop"
                   onPointerDownCapture={() => useWerkstatt.getState().setActiveMonitor('source')}
                   onFocusCapture={() => useWerkstatt.getState().setActiveMonitor('source')}
                 >
+                  {srcDrop && (
+                    <p className="ws-drop-label" aria-hidden="true">
+                      Loslassen: in den Quell-Monitor laden
+                    </p>
+                  )}
                   <Monitor
                     engine={engines.source}
                     label="Quelle"
-                    caption={loaded?.name ?? 'Doppelklick auf einen Clip lädt ihn hier'}
+                    caption={loaded?.name ?? 'Clip per Doppelklick laden oder hierher ziehen'}
                     fps={engines.source.fps}
                     inPoint={marks.in}
                     outPoint={marks.out}

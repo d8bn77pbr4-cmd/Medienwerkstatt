@@ -77,6 +77,20 @@ function setMark(ctx: CommandCtx, which: 'in' | 'out'): void {
   });
 }
 
+/**
+ * Bereich der Quelle in Sekunden: die Ein-/Ausmarken des Quell-Monitors, wenn `media` dort liegt, sonst das ganze Medium.
+ * Standbilder haben keine eigene Länge: ohne Ausmarke 5 s.
+ */
+export function sourceRange(media: MediaItem, src: SourceTransport | null): { srcIn: number; srcOut: number } {
+  const marked = src?.item?.id === media.id ? src : null;
+  const fps = marked?.fps ?? 25;
+  const srcIn = (marked?.inPoint ?? 0) / fps;
+  const fullOut = media.kind === 'image' ? IMAGE_SEC : media.durationSec;
+  const out = marked?.outPoint ?? null;
+  const srcOut = Math.min(out !== null ? out / fps : fullOut, media.kind === 'image' ? Infinity : media.durationSec);
+  return { srcIn, srcOut };
+}
+
 /** Einfügen (,) / Überschreiben (.) des Quell-Bereichs am Programm-Abspielkopf in die Zielspuren. */
 function editFromSource(ctx: CommandCtx, mode: 'insert' | 'overwrite'): void {
   const src = ctx.source;
@@ -85,11 +99,7 @@ function editFromSource(ctx: CommandCtx, mode: 'insert' | 'overwrite'): void {
   if (!src || !item || at === undefined) return;
   const media = project().project?.media.find((m) => m.id === item.id);
   if (!media) return;
-  const fps = src.fps;
-  const srcIn = (src.inPoint ?? 0) / fps;
-  // Standbilder haben keine eigene Länge: ohne Ausmarke 5 s.
-  const fullOut = media.kind === 'image' ? IMAGE_SEC : media.durationSec;
-  const srcOut = Math.min(src.outPoint !== null ? src.outPoint / fps : fullOut, media.kind === 'image' ? Infinity : media.durationSec);
+  const { srcIn, srcOut } = sourceRange(media, src);
   const { targets } = ui();
   let len = 0;
   const done = project().apply((seq) => {

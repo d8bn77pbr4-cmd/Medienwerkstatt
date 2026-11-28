@@ -19,7 +19,8 @@
         "minWidth": 1200,
         "minHeight": 760,
         "titleBarStyle": "Overlay",
-        "hiddenTitle": true
+        "hiddenTitle": true,
+        "dragDropEnabled": true
       }
     ],
     "security": {

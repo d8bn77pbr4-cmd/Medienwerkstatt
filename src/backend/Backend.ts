@@ -35,6 +35,15 @@ export interface Backend {
    */
   checkUrls(urls: string[]): Promise<UrlCheck[]>;
   revealInFinder(path: string): Promise<void>;
-  /** Dateien per Drag & Drop aufs Fenster (nur im Tauri-Fenster; im Browser nie). Gibt den Abmelder zurück. */
+  /**
+   * Dateien per Drag & Drop aufs Fenster (nur im Tauri-Fenster; im Browser nie). `over` nur, solange wirklich Dateien
+   * gezogen werden. Gibt den Abmelder zurück.
+   */
   onFileDrop(h: { over(on: boolean): void; drop(paths: string[]): void }): () => void;
+  /**
+   * Wie Ziehen innerhalb der Seite (Medienbibliothek → Timeline, Quell-Monitor) laufen muss: `html5` im Browser,
+   * `pointer` im Tauri-Fenster. Dort fängt der Datei-Drop des Fensters (`dragDropEnabled`) unter macOS alle
+   * Ziel-Ereignisse des WKWebView ab; HTML5-`dragover`/`drop` erreichten die Seite nie.
+   */
+  readonly inPageDrag: 'html5' | 'pointer';
 }

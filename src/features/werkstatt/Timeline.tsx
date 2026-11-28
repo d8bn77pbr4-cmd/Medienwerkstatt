@@ -1,12 +1,15 @@
 import { Eye, EyeOff, Lock, LockOpen, Maximize2, Volume2, VolumeX, ZoomIn, ZoomOut } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { insertEdit } from '../../domain/timeline/ops';
 import type { Clip, Sequence, Track, Transition } from '../../domain/timeline/types';
 import { useProject } from '../../state/projectStore';
-import { COMMANDS, type CommandCtx } from './commands';
+import { COMMANDS, sourceRange, type CommandCtx } from './commands';
 import { tooltipFor } from './keymap';
+import { useDropTarget, type DropPoint } from './mediaDrag';
 import type { PlaybackEngine } from './playback';
 import { formatTimecode } from './timecode';
 import { drawTimeline, frameToX, layoutRows, rowsHeight, viewOf, zoomAround, type Row } from './timelineCanvas';
+import { planMediaDrop, samePlan, type DropPlan } from './timelineDrop';
 import { useWerkstatt } from './uiStore';
 import { useTimelinePointer, withPartners, type Preview } from './useTimelinePointer';
 
@@ -25,7 +28,23 @@ export const transitionLabel = (t: Transition, track: string): string =>
 
 type Props = { engine: PlaybackEngine; ctx: CommandCtx };
 
-/** Timeline: Spurköpfe (DOM), Canvas-Zeichnung, zugängliche Clip-Liste. Abspielkopf und Schnitte springen (keine Animation). */
+/** Hinweis an der Ablage-Linie: Art, Spuren, Zeit, ⌘ und die Tastatur-Wege („,“ und „.“). */
+function DropHint({ plan, x, width, tracks, fps }: { plan: DropPlan; x: number; width: number; tracks: string; fps: number }) {
+  const insert = plan.mode === 'insert';
+  return (
+    <div className={`tl-drop-hint${x > width - 280 ? ' is-left' : ''}`} style={{ left: `${Math.round(x)}px` }} data-testid="drop-hint">
+      <span className="tl-drop-main">
+        {insert ? 'Einfügen' : 'Überschreiben'} · {tracks} · <span className="tc">{formatTimecode(plan.at, fps)}</span>
+      </span>
+      <span>{insert ? 'Späteres rückt nach rechts' : '⌘ beim Loslassen: Einfügen'} · Tastatur: „,“ Einfügen, „.“ Überschreiben</span>
+    </div>
+  );
+}
+
+/**
+ * Timeline: Spurköpfe (DOM), Canvas-Zeichnung, zugängliche Clip-Liste. Abspielkopf und Schnitte springen (keine Animation).
+ * Nimmt Medien aus der Bibliothek an: Spur und Zeit aus dem Zeiger (mit Einrasten), normal Überschreiben, mit ⌘ Einfügen.
+ */
 export function Timeline({ engine, ctx }: Props) {
   const seq = useProject((s) => s.seq)!;
   const media = useProject((s) => s.project?.media);
@@ -38,8 +57,15 @@ export function Timeline({ engine, ctx }: Props) {
   const notice = useWerkstatt((s) => s.notice);
   const [width, setWidth] = useState(0);
   const [preview, setPreview] = useState<Preview>(null);
+  const [drop, setDrop] = useState<DropPlan | null>(null);
+  const dropRef = useRef<DropPlan | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const wrap = useRef<HTMLDivElement>(null);
+  const wrap = useRef<HTMLDivElement | null>(null);
+  const [wrapEl, setWrapEl] = useState<HTMLDivElement | null>(null);
+  const setWrap = useCallback((el: HTMLDivElement | null) => {
+    wrap.current = el;
+    setWrapEl(el);
+  }, []);
   const playhead = useRef(engine.frame);
   const space = useRef(false);
   const raf = useRef(0);
@@ -49,8 +75,9 @@ export function Timeline({ engine, ctx }: Props) {
   const rows = useMemo(() => layoutRows(shown.tracks), [shown.tracks]);
   const view = useMemo(() => viewOf(pxPerSec, seq.fps, scroll), [pxPerSec, seq.fps, scroll]);
   const height = rowsHeight(rows);
-  const latest = useRef({ shown, rows, view, width, height, selection, transitionSel, snapAt: preview?.snapAt ?? null, names, seq });
-  latest.current = { shown, rows, view, width, height, selection, transitionSel, snapAt: preview?.snapAt ?? null, names, seq };
+  const snapAt = preview?.snapAt ?? drop?.snapAt ?? null;
+  const latest = useRef({ shown, rows, view, width, height, selection, transitionSel, snapAt, names, seq, drop });
+  latest.current = { shown, rows, view, width, height, selection, transitionSel, snapAt, names, seq, drop };
 
   const draw = useCallback(() => {
     raf.current = 0;
@@ -67,6 +94,7 @@ export function Timeline({ engine, ctx }: Props) {
     drawTimeline(g, {
       seq: l.shown, rows: l.rows, view: l.view, width: l.width, height: l.height, playhead: playhead.current,
       selection: new Set(l.selection), selectedTransition: l.transitionSel, names: l.names, snapAt: l.snapAt, fontFamily: getComputedStyle(c).fontFamily,
+      drop: l.drop,
     });
   }, []);
   const requestDraw = useCallback(() => {
@@ -80,7 +108,7 @@ export function Timeline({ engine, ctx }: Props) {
     [],
   );
 
-  useEffect(requestDraw, [requestDraw, shown, rows, view, width, selection, transitionSel, preview, names]);
+  useEffect(requestDraw, [requestDraw, shown, rows, view, width, selection, transitionSel, preview, names, drop]);
 
   useLayoutEffect(() => {
     const el = wrap.current;
@@ -154,6 +182,44 @@ export function Timeline({ engine, ctx }: Props) {
     () => space.current,
   );
 
+  // Ablegen aus der Medienbibliothek: Plan an der Zeigerstelle; beim Loslassen genau ein Verlaufsschritt.
+  const planAt = (p: DropPoint) => {
+    const media = useProject.getState().project?.media.find((m) => m.id === p.mediaId);
+    const c = canvas.current;
+    if (!media || !c) return null;
+    const r = c.getBoundingClientRect();
+    const ui = useWerkstatt.getState();
+    const l = latest.current;
+    const range = sourceRange(media, ctx.source);
+    const plan = planMediaDrop({
+      seq: l.seq, rows: l.rows, view: l.view, x: p.clientX - r.left, y: p.clientY - r.top, media, ...range,
+      insert: p.insert, snapping: ui.snapping, playhead: playhead.current, uiTargets: ui.targets,
+    });
+    return plan && { plan, media, range };
+  };
+  const showDrop = (plan: DropPlan | null) => {
+    if (samePlan(dropRef.current, plan)) return;
+    dropRef.current = plan;
+    setDrop(plan);
+  };
+  useDropTarget(wrapEl, {
+    over: (p) => {
+      const hit = planAt(p);
+      showDrop(hit?.plan ?? null);
+      return !!hit;
+    },
+    leave: () => showDrop(null),
+    drop: (p) => {
+      const hit = planAt(p);
+      showDrop(null);
+      if (!hit) return;
+      const { plan, media, range } = hit;
+      if (useProject.getState().apply((s) => insertEdit(s, media, range.srcIn, range.srcOut, plan.at, plan.targets, plan.mode))) {
+        useWerkstatt.getState().setActiveMonitor('program');
+      }
+    },
+  });
+
   const listed = useMemo(() => {
     const order = new Map(rows.map((r, i) => [r.trackId, i]));
     return [...seq.clips].sort((a, b) => (order.get(a.trackId) ?? 0) - (order.get(b.trackId) ?? 0) || a.start - b.start);
@@ -191,7 +257,7 @@ export function Timeline({ engine, ctx }: Props) {
             <TrackHead key={r.trackId} row={r} target={targets[r.kind] === r.trackId} onChange={(patch) => apply((s) => setTrack(s, r.trackId, patch))} />
           ))}
         </div>
-        <div className="tl-canvas" ref={wrap}>
+        <div className="tl-canvas" ref={setWrap}>
           <canvas
             ref={canvas}
             data-testid="timeline-canvas"
@@ -199,6 +265,15 @@ export function Timeline({ engine, ctx }: Props) {
             style={{ width: `${width}px`, height: `${height}px` }}
             {...pointer}
           />
+          {drop && (
+            <DropHint
+              plan={drop}
+              x={frameToX(drop.at, view)}
+              width={width}
+              tracks={drop.trackIds.map(trackName).join(' + ')}
+              fps={seq.fps}
+            />
+          )}
         </div>
       </div>
       <ul className="tl-clips" role="list" aria-label="Clips in der Timeline">
@@ -223,7 +298,7 @@ export function Timeline({ engine, ctx }: Props) {
             </button>
           </li>
         ))}
-        {listed.length === 0 && <li>Noch keine Clips. Lade einen Clip in die Quelle und füge ihn mit „,“ ein.</li>}
+        {listed.length === 0 && <li>Noch keine Clips. Lade einen Clip in die Quelle und füge ihn mit „,“ ein, oder ziehe ihn aus der Medienbibliothek hierher.</li>}
       </ul>
     </section>
   );

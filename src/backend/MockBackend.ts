@@ -23,6 +23,14 @@ function webmPlayable(): boolean {
   }
 }
 const FRAME_FIXTURE = '/fixtures/frame.png';
+/** `?dnd=zeiger`: Ziehen in der Seite wie im Tauri-Fenster über Zeiger-Ereignisse statt HTML5 (zum Testen beider Wege). */
+function dragModeFromUrl(): 'html5' | 'pointer' {
+  try {
+    return new URLSearchParams(window.location.search).get('dnd') === 'zeiger' ? 'pointer' : 'html5';
+  } catch {
+    return 'html5';
+  }
+}
 /** `?medien=mit-bild`: Der Import-Dialog liefert zusätzlich ein Standbild (PNG). */
 function withImageFromUrl(): boolean {
   try {
@@ -148,6 +156,7 @@ export class MockBackend implements Backend {
   /** `?links=offline` oder `setLinksOffline(true)`: Die Link-Prüfung läuft wie ohne Netz. */
   private linksOffline = linksOfflineFromUrl();
   private withImage = withImageFromUrl();
+  readonly inPageDrag = dragModeFromUrl();
 
   setMeasurement(m: MockMeasurement): void {
     this.messung = m;

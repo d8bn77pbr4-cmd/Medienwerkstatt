@@ -172,7 +172,11 @@ export type DrawInput = {
   /** Senkrechte Einrast-Linie (Bild) während eines Zuges. */
   snapAt: Frames | null;
   fontFamily: string;
+  /** Ablage beim Ziehen aus der Medienbibliothek: Zielbereich auf den Spuren und Linie am Anfang (Einfügen: über alle Spuren). */
+  drop?: DropMark | null;
 };
+
+export type DropMark = { at: Frames; len: Frames; trackIds: TrackId[]; mode: 'insert' | 'overwrite' };
 
 const C = {
   ruler: '#2c2c2e',
@@ -194,6 +198,7 @@ const C = {
   transition: 'rgba(245,245,247,0.22)',
   snap: '#f5f5f7',
   hatch: 'rgba(255,255,255,0.07)',
+  dropFill: 'rgba(122,162,255,0.22)',
 };
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -330,7 +335,40 @@ function drawRows(ctx: CanvasRenderingContext2D, d: DrawInput): void {
   }
 }
 
-/** Ganze Timeline zeichnen (Lineal, Spuren, Clips, In/Out, Marker, Abspielkopf, Einrast-Linie). */
+/**
+ * Ablage-Anzeige: der künftige Clip als Fläche mit Rahmen auf seinen Spuren, dazu eine Linie am Anfang. Überschreiben:
+ * Linie nur auf den Zielspuren. Einfügen: Linie über alle Spuren mit zwei Pfeilspitzen (alles dahinter rückt nach rechts).
+ */
+function drawDrop(ctx: CanvasRenderingContext2D, d: DrawInput, p: DropMark): void {
+  const x0 = frameToX(p.at, d.view);
+  const x1 = frameToX(p.at + p.len, d.view);
+  const x = Math.round(x0);
+  const hit = d.rows.filter((r) => p.trackIds.includes(r.trackId));
+  for (const row of hit) {
+    ctx.fillStyle = C.dropFill;
+    ctx.fillRect(x0, row.y + 3, Math.max(1, x1 - x0), row.h - 6);
+    ctx.strokeStyle = C.accent;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x0 + 0.5, row.y + 3.5, Math.max(0, x1 - x0 - 1), row.h - 7);
+  }
+  ctx.fillStyle = C.accent;
+  if (p.mode === 'overwrite') {
+    for (const row of hit) ctx.fillRect(x - 1, row.y, 2, row.h);
+    return;
+  }
+  const bottom = rowsHeight(d.rows);
+  ctx.fillRect(x - 1, RULER_H, 2, bottom - RULER_H);
+  for (const dir of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(x + dir * 9, RULER_H);
+    ctx.lineTo(x + dir * 2, RULER_H + 5);
+    ctx.lineTo(x + dir * 9, RULER_H + 10);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+/** Ganze Timeline zeichnen (Lineal, Spuren, Clips, In/Out, Marker, Abspielkopf, Einrast-Linie, Ablage beim Ziehen). */
 export function drawTimeline(ctx: CanvasRenderingContext2D, d: DrawInput): void {
   ctx.clearRect(0, 0, d.width, d.height);
   drawRuler(ctx, d);
@@ -346,6 +384,7 @@ export function drawTimeline(ctx: CanvasRenderingContext2D, d: DrawInput): void 
       if (b < d.width) ctx.fillRect(b, RULER_H, d.width - b, bottom - RULER_H);
     }
   }
+  if (d.drop) drawDrop(ctx, d, d.drop);
   if (d.snapAt !== null) {
     const x = Math.round(frameToX(d.snapAt, d.view)) + 0.5;
     ctx.strokeStyle = C.snap;
