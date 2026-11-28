@@ -1,9 +1,16 @@
+import type { AnimColor } from '../../domain/render/color';
 import { lutData } from '../../domain/render/lut';
 import { renderTitle, type TitleCtx } from '../../domain/render/titles';
 import type { ColorParams, TitleParams } from '../../domain/timeline/types';
 
 export type TexSource = HTMLVideoElement | HTMLImageElement;
-export type DrawLayer = { source: TexSource; alpha: number; lutKey: string; color: ColorParams | null };
+/** Bewegung in Pixeln der Zeichenfläche: Faktor um die Mitte, Drehung im Uhrzeigersinn (Bogenmaß), Versatz. */
+export type DrawMotion = { scale: number; rotation: number; dx: number; dy: number };
+/**
+ * `color` = statische Farbkorrektur (LUT, animierte Parameter neutral), `anim` = animierte Farbe in diesem Bild,
+ * `motion` = Bewegung (fehlt = eingepasst wie im Export).
+ */
+export type DrawLayer = { source: TexSource; alpha: number; lutKey: string; color: ColorParams | null; anim?: AnimColor | null; motion?: DrawMotion | null };
 export type DrawTitle = { key: string; params: TitleParams; alpha: number };
 export type DrawList = { layers: DrawLayer[]; titles: DrawTitle[] };
 
@@ -32,11 +39,14 @@ const LUT_CACHE_MAX = 16;
 
 const VERT = `#version 300 es
 in vec2 aPos;
-uniform vec4 uRect; // x, y, Breite, Höhe in Clip-Koordinaten (oben links)
+// Affine Abbildung Einheitsquadrat → Clip-Koordinaten (Einpassen, Skalierung, Drehung, Versatz), je Zeile x bzw. y.
+uniform vec3 uRowX;
+uniform vec3 uRowY;
 out vec2 vUv;
 void main() {
   vUv = vec2(aPos.x, aPos.y);
-  gl_Position = vec4(uRect.x + aPos.x * uRect.z, uRect.y - aPos.y * uRect.w, 0.0, 1.0);
+  vec3 p = vec3(aPos, 1.0);
+  gl_Position = vec4(dot(uRowX, p), dot(uRowY, p), 0.0, 1.0);
 }`;
 
 const FRAG = `#version 300 es
@@ -48,6 +58,9 @@ uniform sampler3D uLut;
 uniform bool uUseLut;
 uniform bool uPremult;
 uniform float uAlpha;
+// Animierte Farbe nach der LUT (wie applyAnimColor und die Hald-CLUT im Export): x = 2^Belichtung, y = Kontrastfaktor, z = Sättigungsfaktor.
+uniform bool uAnim;
+uniform vec3 uAnimP;
 out vec4 outColor;
 void main() {
   vec4 c = texture(uTex, vUv);
@@ -56,6 +69,11 @@ void main() {
   if (uUseLut) {
     float n = ${LUT_SIZE}.0;
     rgb = texture(uLut, rgb * ((n - 1.0) / n) + 0.5 / n).rgb;
+  }
+  if (uAnim) {
+    rgb = (rgb * uAnimP.x - 0.5) * uAnimP.y + 0.5;
+    float y = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+    rgb = clamp(y + (rgb - y) * uAnimP.z, 0.0, 1.0);
   }
   outColor = vec4(rgb * uAlpha, uAlpha);
 }`;
@@ -78,6 +96,33 @@ export function fitRect(srcW: number, srcH: number, dstW: number, dstH: number):
   const k = Math.min(dstW / srcW, dstH / srcH);
   const [w, h] = [srcW * k, srcH * k];
   return { x: (dstW - w) / 2, y: (dstH - h) / 2, w, h };
+}
+
+/** Zwischenspeicher für `quadRows` (keine Speicheranforderung je Bild). */
+export type Rows = { x0: number; x1: number; x2: number; y0: number; y1: number; y2: number };
+
+/**
+ * Einheitsquadrat → Clip-Koordinaten für ein Bild im Rechteck `r` (Pixel der Fläche W×H, y nach unten), bewegt um die
+ * Flächenmitte: q = Mitte + Versatz + s·R(θ)·(p − Mitte). θ im Uhrzeigersinn (wie ffmpeg `rotate`). Schreibt in `out`.
+ */
+export function quadRows(r: { x: number; y: number; w: number; h: number }, W: number, H: number, m: DrawMotion | null | undefined, out: Rows): Rows {
+  const cx = W / 2;
+  const cy = H / 2;
+  const s = m ? m.scale : 1;
+  const cos = m ? Math.cos(m.rotation) * s : 1;
+  const sin = m ? Math.sin(m.rotation) * s : 0;
+  const tx = cx + (m ? m.dx : 0);
+  const ty = cy + (m ? m.dy : 0);
+  const px = r.x - cx;
+  const py = r.y - cy;
+  // q.x = tx + cos·(p.x−cx) − sin·(p.y−cy), q.y = ty + sin·(p.x−cx) + cos·(p.y−cy), p = (r.x + a.x·r.w, r.y + a.y·r.h)
+  out.x0 = (2 / W) * cos * r.w;
+  out.x1 = (2 / W) * -sin * r.h;
+  out.x2 = (2 / W) * (tx + cos * px - sin * py) - 1;
+  out.y0 = -(2 / H) * sin * r.w;
+  out.y1 = -(2 / H) * cos * r.h;
+  out.y2 = 1 - (2 / H) * (ty + sin * px + cos * py);
+  return out;
 }
 
 class TitleCache {
@@ -124,7 +169,8 @@ export class GlPreview implements Preview {
   private lost = false;
   private restoreTimer = 0;
   private prog!: WebGLProgram;
-  private u!: Record<'rect' | 'tex' | 'lut' | 'useLut' | 'premult' | 'alpha', WebGLUniformLocation | null>;
+  private u!: Record<'rowX' | 'rowY' | 'tex' | 'lut' | 'useLut' | 'premult' | 'alpha' | 'anim' | 'animP', WebGLUniformLocation | null>;
+  private rows: Rows = { x0: 0, x1: 0, x2: 0, y0: 0, y1: 0, y2: 0 };
   private vao: WebGLVertexArrayObject | null = null;
   private buf: WebGLBuffer | null = null;
   private srcTex: WebGLTexture | null = null;
@@ -157,7 +203,10 @@ export class GlPreview implements Preview {
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) ?? 'Programm');
     this.prog = prog;
     const loc = (n: string) => gl.getUniformLocation(prog, n);
-    this.u = { rect: loc('uRect'), tex: loc('uTex'), lut: loc('uLut'), useLut: loc('uUseLut'), premult: loc('uPremult'), alpha: loc('uAlpha') };
+    this.u = {
+      rowX: loc('uRowX'), rowY: loc('uRowY'), tex: loc('uTex'), lut: loc('uLut'), useLut: loc('uUseLut'),
+      premult: loc('uPremult'), alpha: loc('uAlpha'), anim: loc('uAnim'), animP: loc('uAnimP'),
+    };
     this.vao = gl.createVertexArray();
     gl.bindVertexArray(this.vao);
     this.buf = gl.createBuffer();
@@ -240,10 +289,11 @@ export class GlPreview implements Preview {
     return t ?? null;
   }
 
-  private quad(rect: { x: number; y: number; w: number; h: number }): void {
+  private quad(rect: { x: number; y: number; w: number; h: number }, motion?: DrawMotion | null): void {
     const { gl, canvas } = this;
-    const [W, H] = [canvas.width, canvas.height];
-    gl.uniform4f(this.u.rect, (rect.x / W) * 2 - 1, 1 - (rect.y / H) * 2, (rect.w / W) * 2, (rect.h / H) * 2);
+    const r = quadRows(rect, canvas.width, canvas.height, motion, this.rows);
+    gl.uniform3f(this.u.rowX, r.x0, r.x1, r.x2);
+    gl.uniform3f(this.u.rowY, r.y0, r.y1, r.y2);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
@@ -281,7 +331,10 @@ export class GlPreview implements Preview {
       gl.uniform1i(this.u.useLut, lut ? 1 : 0);
       gl.uniform1i(this.u.premult, 0);
       gl.uniform1f(this.u.alpha, l.alpha);
-      this.quad(fitRect(w, h, W, H));
+      const a = l.anim;
+      gl.uniform1i(this.u.anim, a ? 1 : 0);
+      if (a) gl.uniform3f(this.u.animP, 2 ** a.exposure, 1 + a.contrast / 100, 1 + a.saturation / 100);
+      this.quad(fitRect(w, h, W, H), l.motion);
     }
 
     for (const t of list.titles) {
@@ -300,6 +353,7 @@ export class GlPreview implements Preview {
         this.uploaded.add(tex);
       }
       gl.uniform1i(this.u.premult, 1);
+      gl.uniform1i(this.u.anim, 0);
       gl.uniform1f(this.u.alpha, t.alpha);
       this.quad({ x: 0, y: 0, w: W, h: H });
     }
@@ -334,7 +388,7 @@ export class GlPreview implements Preview {
   }
 }
 
-/** Rückfall ohne WebGL2: Canvas 2D, ohne Farbkorrektur. */
+/** Rückfall ohne WebGL2: Canvas 2D, mit Bewegung und Deckkraft, ohne Farbkorrektur. */
 export class CanvasPreview implements Preview {
   readonly colorSupported = false;
   blocked = false;
@@ -359,11 +413,20 @@ export class CanvasPreview implements Preview {
       if (w === 0 || h === 0) continue;
       const r = fitRect(w, h, W, H);
       ctx.globalAlpha = l.alpha;
+      const m = l.motion;
+      if (m) {
+        // Wie im Shader: um die Mitte skalieren und drehen, dann versetzen.
+        ctx.setTransform(1, 0, 0, 1, W / 2 + m.dx, H / 2 + m.dy);
+        ctx.rotate(m.rotation);
+        ctx.scale(m.scale, m.scale);
+        ctx.translate(-W / 2, -H / 2);
+      }
       try {
         ctx.drawImage(l.source, r.x, r.y, r.w, r.h);
       } catch (e) {
         if (e instanceof DOMException && e.name === 'SecurityError') this.blocked = true;
       }
+      if (m) ctx.setTransform(1, 0, 0, 1, 0, 0);
     }
     for (const t of list.titles) {
       const { surface } = this.titles.get(t.key, t.params, W, H, performance.now());

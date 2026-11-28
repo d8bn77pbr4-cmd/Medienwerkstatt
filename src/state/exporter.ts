@@ -5,6 +5,7 @@ import { buildExport, exportRange, exportSize, type ExportAssets } from '../doma
 import { buildCubeLut } from '../domain/render/lut';
 import { getPreset } from '../domain/render/presets';
 import { renderTitle, type TitleCtx } from '../domain/render/titles';
+import { lutColorOf } from '../domain/timeline/keyframes';
 import { projectSetting } from '../domain/timeline/settings';
 import { hashOf, sequenceHash } from './hash';
 import { factsForExport } from './submission';
@@ -98,11 +99,13 @@ export async function exportDeliverable(
   const videoTracks = new Set(seq.tracks.filter((t) => t.kind === 'video' && !t.muted).map((t) => t.id));
   const luts = new Map<string, string>();
   for (const c of seq.clips) {
-    if (c.kind !== 'media' || !c.color || !videoTracks.has(c.trackId)) continue;
-    const key = hashOf(c.color);
+    // Statische LUT: animierte Farbparameter stehen darin neutral (sie kommen je Bild über die Hald-CLUT dazu).
+    const color = lutColorOf(c);
+    if (c.kind !== 'media' || !color || !videoTracks.has(c.trackId)) continue;
+    const key = hashOf(color);
     let path = luts.get(key);
     if (!path) {
-      path = await backend.writeFile(dir, `Cache/lut-${key}.cube`, new TextEncoder().encode(buildCubeLut(c.color)));
+      path = await backend.writeFile(dir, `Cache/lut-${key}.cube`, new TextEncoder().encode(buildCubeLut(color)));
       luts.set(key, path);
     }
     assets.lutPathByClipId[c.id] = path;

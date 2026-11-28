@@ -1,7 +1,23 @@
+import type { AnimColor } from '../render/color';
+import { COLOR_ANIM_PARAMS, hasColorAnimation, hasGeometry, isAnimated, lutColorOf, paramAt, valueAt } from './keyframes';
 import type { Clip, ColorParams, MediaItem, Sequence } from './types';
 import { NO_OVERHANG, transitionOverhangs } from './transitions';
 
-export type ResolvedLayer = { clipId: string; mediaId: string; sourceTime: number; alpha: number; lutKey: string };
+/** Bewegung eines Bildes: Faktor um die Bildmitte, Drehung in Grad (Uhrzeigersinn), Versatz in Pixeln der Sequenz. */
+export type ResolvedMotion = { scale: number; rotation: number; posX: number; posY: number };
+/**
+ * `alpha` = Überblendung × Deckkraft; `lutKey` gehört zur statischen Farbkorrektur (animierte Parameter neutral),
+ * `anim` = animierte Farbe in diesem Bild (sonst `null`), `motion` = Bewegung (Standard: `null`).
+ */
+export type ResolvedLayer = {
+  clipId: string;
+  mediaId: string;
+  sourceTime: number;
+  alpha: number;
+  lutKey: string;
+  motion: ResolvedMotion | null;
+  anim: AnimColor | null;
+};
 export type ResolvedTitle = { clipId: string; alpha: number };
 export type ResolvedAudio = { clipId: string; mediaId: string; sourceTime: number; gain: number };
 export type ResolvedFrame = { layers: ResolvedLayer[]; titles: ResolvedTitle[]; audio: ResolvedAudio[] };
@@ -22,6 +38,7 @@ export function lutKeyOf(c: ColorParams | null): string {
  * `fadeIn` ein, der linke läuft `tail` über seinen Schnitt hinaus.
  * Bildebenen von unten (V1) nach oben (V2); Titel liegen über allen Bildebenen.
  * Stumme Spuren (Bild wie Ton) liefern nichts, genau wie im Export.
+ * Keyframes (Bewegung, Deckkraft, Farbe, Lautstärke) gelten bei Clip-Zeit `frame − start`, wie `toFfmpegExpr` im Export.
  */
 export function resolveFrame(seq: Sequence, media: Map<string, MediaItem> | MediaItem[], frame: number): ResolvedFrame {
   const byId = Array.isArray(media) ? new Map(media.map((m) => [m.id, m])) : media;
@@ -48,8 +65,26 @@ export function resolveFrame(seq: Sequence, media: Map<string, MediaItem> | Medi
       const e = vext.get(c.id) ?? NO_OVERHANG;
       const from = c.start - e.head * fps;
       if (frame < from - EPS || frame >= c.start + c.duration + e.tail * fps - EPS) continue;
-      const alpha = e.fadeIn > 0 ? clamp01((frame - from) / (e.fadeIn * fps)) : 1;
-      out.layers.push({ clipId: c.id, mediaId: m.id, sourceTime: m.kind === 'image' ? 0 : sourceTime(c), alpha, lutKey: lutKeyOf(c.color) });
+      const fade = e.fadeIn > 0 ? clamp01((frame - from) / (e.fadeIn * fps)) : 1;
+      const local = frame - c.start;
+      let motion: ResolvedMotion | null = null;
+      let opacity = 1;
+      if (hasGeometry(c)) {
+        opacity = clamp01(paramAt(c, 'opacity', local) / 100);
+        const scale = paramAt(c, 'scale', local) / 100;
+        const rotation = paramAt(c, 'rotation', local);
+        const posX = paramAt(c, 'posX', local);
+        const posY = paramAt(c, 'posY', local);
+        if (scale !== 1 || rotation !== 0 || posX !== 0 || posY !== 0) motion = { scale, rotation, posX, posY };
+      }
+      let anim: AnimColor | null = null;
+      if (hasColorAnimation(c)) {
+        anim = { exposure: 0, contrast: 0, saturation: 0 };
+        for (const p of COLOR_ANIM_PARAMS) if (isAnimated(c, p)) anim[p] = paramAt(c, p, local);
+      }
+      out.layers.push({
+        clipId: c.id, mediaId: m.id, sourceTime: m.kind === 'image' ? 0 : sourceTime(c), alpha: fade * opacity, lutKey: lutKeyOf(lutColorOf(c)), motion, anim,
+      });
     }
   }
 
@@ -67,7 +102,9 @@ export function resolveFrame(seq: Sequence, media: Map<string, MediaItem> | Medi
       if (c.fadeOut > 0) env *= clamp01((end - frame) / c.fadeOut);
       if (e.fadeIn > 0) env *= clamp01((frame - from) / (e.fadeIn * fps));
       if (e.fadeOut > 0) env *= clamp01((end + e.tail * fps - frame) / (e.fadeOut * fps));
-      out.audio.push({ clipId: c.id, mediaId: m.id, sourceTime: sourceTime(c), gain: 10 ** (c.gainDb / 20) * env });
+      // Lautstärke-Keyframes (dB) addieren sich zum Pegel des Clips, wie im Export (`volume` mit eval=frame).
+      const db = c.gainDb + valueAt(c.keyframes?.volume, frame - c.start, 0);
+      out.audio.push({ clipId: c.id, mediaId: m.id, sourceTime: sourceTime(c), gain: 10 ** (db / 20) * env });
     }
   }
   return out;

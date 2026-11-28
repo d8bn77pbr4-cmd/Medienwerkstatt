@@ -1,4 +1,5 @@
 import type { Backend } from '../../backend/Backend';
+import { lutColorOf } from '../../domain/timeline/keyframes';
 import { resolveFrame, type ResolvedAudio } from '../../domain/timeline/resolve';
 import { DEFAULT_TRACKS, newSequence } from '../../domain/timeline/sequence';
 import type { Clip, MediaItem, Sequence } from '../../domain/timeline/types';
@@ -436,7 +437,12 @@ export class PlaybackEngine {
       if (el instanceof HTMLVideoElement) this.syncVideo(el, l.sourceTime, seq.fps);
       used.add(`${l.mediaId}#${slot}`);
       const clip = seq.clips.find((c) => c.id === l.clipId);
-      list.layers.push({ source: el, alpha: l.alpha, lutKey: l.lutKey, color: clip?.color ?? null });
+      // Bewegung in Pixeln der Zeichenfläche (Versatz ist in Pixeln der Sequenz gespeichert).
+      const mo = l.motion;
+      const motion = mo
+        ? { scale: mo.scale, rotation: (mo.rotation * Math.PI) / 180, dx: (mo.posX * this.canvas.width) / seq.width, dy: (mo.posY * this.canvas.height) / seq.height }
+        : null;
+      list.layers.push({ source: el, alpha: l.alpha, lutKey: l.lutKey, color: clip ? lutColorOf(clip) : null, anim: l.anim, motion });
     }
     for (const [key, v] of this.videos.entries()) if (!used.has(key) && v.el instanceof HTMLVideoElement && !v.el.paused) v.el.pause();
     for (const t of r.titles) {

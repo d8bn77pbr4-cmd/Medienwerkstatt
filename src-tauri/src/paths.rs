@@ -96,6 +96,8 @@ struct FfmpegOptions {
     flags: Vec<String>,
     #[serde(rename = "valueOptions")]
     value_options: Vec<String>,
+    /// Erlaubte Filter in Filtergraphen (`-filter_complex`, `-vf`, `-af`, `-filter`, `-f lavfi -i …`).
+    filters: Vec<String>,
 }
 
 static FFMPEG_OPTIONS: std::sync::LazyLock<FfmpegOptions> = std::sync::LazyLock::new(|| {
@@ -115,18 +117,99 @@ pub fn ffmpeg_value_options() -> &'static [String] {
     &FFMPEG_OPTIONS.value_options
 }
 
+/// Erlaubte Filter (Quellen wie `color`, `anullsrc`, `haldclutsrc` eingeschlossen). Alles andere – etwa `sendcmd`,
+/// `zmq`, `frei0r`, `ladspa` oder `movie` – lehnt `validate_ffmpeg_args` ab.
+pub fn ffmpeg_filters() -> &'static [String] {
+    &FFMPEG_OPTIONS.filters
+}
+
+/// Namen aller Filter eines Filtergraphen, in der Reihenfolge des Auftretens. Getrennt wird an `,` und `;` außerhalb
+/// von '…' und nach `\` (wie `av_get_token`); vorangestellte Marken `[x]` und ein `@Instanz`-Zusatz fallen weg.
+/// `None`, wenn ein Abschnitt keinen gültigen Namen hat (leer, Sonderzeichen, offene Klammer oder offenes Zitat).
+pub fn filter_names(graph: &str) -> Option<Vec<String>> {
+    let mut segments: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    let mut chars = graph.chars();
+    while let Some(c) = chars.next() {
+        if quoted {
+            if c == '\'' {
+                quoted = false;
+            }
+            cur.push(c);
+        } else if c == '\\' {
+            cur.push(c);
+            cur.push(chars.next()?);
+        } else if c == '\'' {
+            quoted = true;
+            cur.push(c);
+        } else if c == ',' || c == ';' {
+            segments.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(c);
+        }
+    }
+    if quoted {
+        return None;
+    }
+    segments.push(cur);
+    let mut names = Vec::with_capacity(segments.len());
+    for seg in segments {
+        let mut rest = seg.trim_start();
+        while let Some(r) = rest.strip_prefix('[') {
+            rest = r.split_once(']')?.1.trim_start();
+        }
+        let end = rest
+            .find(|c: char| c == '=' || c == '@' || c == '[' || c.is_whitespace())
+            .unwrap_or(rest.len());
+        let name = &rest[..end];
+        let mut after = &rest[end..];
+        if let Some(inst) = after.strip_prefix('@') {
+            let n = inst
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(inst.len());
+            after = &inst[n..];
+        }
+        let after = after.trim();
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+            || !(after.is_empty() || after.starts_with('=') || after.starts_with('['))
+        {
+            return None;
+        }
+        names.push(name.to_string());
+    }
+    Some(names)
+}
+
+/// Prüft jeden Filter eines Graphen gegen die Positivliste.
+fn check_graph(graph: &str) -> CmdResult<()> {
+    let names = filter_names(graph)
+        .ok_or_else(|| args_error(format!("Filtergraph nicht lesbar: {graph}")))?;
+    match names.iter().find(|n| !ffmpeg_filters().contains(n)) {
+        Some(bad) => Err(args_error(format!("Filter nicht erlaubt: {bad}"))),
+        None => Ok(()),
+    }
+}
+
+/// Optionen, deren Wert ein Filtergraph ist.
+const GRAPH_OPTIONS: [&str; 4] = ["filter_complex", "vf", "af", "filter"];
+
 fn args_error(msg: String) -> CmdError {
     CmdError::new("invalid_args", msg)
 }
 
 /// Prüft ffmpeg-Argumente vor dem Start: kein Netzwerk-/Hüllprotokoll, keine dateischreibenden
-/// Nebenoptionen oder Mehrfach-Ausgabeformate, und jede Ausgabe (Positionsargument) ist ein
-/// absoluter Pfad unter einer der Wurzeln (mindestens eine Ausgabe).
+/// Nebenoptionen oder Mehrfach-Ausgabeformate, nur erlaubte Filter in Filtergraphen (auch `-f lavfi`-Eingaben),
+/// und jede Ausgabe (Positionsargument) ist ein absoluter Pfad unter einer der Wurzeln (mindestens eine Ausgabe).
 pub fn validate_ffmpeg_args(roots: &[PathBuf], args: &[String]) -> CmdResult<()> {
     if let Some(bad) = args.iter().find(|a| is_network_arg(a)) {
         return Err(args_error(format!("Netzwerkzugriff nicht erlaubt: {bad}")));
     }
     let mut outputs = 0;
+    let mut lavfi = false;
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -143,12 +226,22 @@ pub fn validate_ffmpeg_args(roots: &[PathBuf], args: &[String]) -> CmdResult<()>
             if name.starts_with("--") || !ffmpeg_value_options().iter().any(|o| o == base) {
                 return Err(args_error(format!("Option nicht erlaubt: {a}")));
             }
+            let value = args.get(i + 1);
             if base == "f" {
-                if let Some(v) = args.get(i + 1) {
+                if let Some(v) = value {
                     if FORBIDDEN_FORMATS.contains(&v.to_ascii_lowercase().as_str()) {
                         return Err(args_error(format!("Format nicht erlaubt: {v}")));
                     }
+                    lavfi = v.eq_ignore_ascii_case("lavfi");
                 }
+            } else if base == "i" {
+                // Eine `-f lavfi`-Eingabe ist ein Filtergraph (z. B. `color=…`, `anullsrc=…`).
+                if lavfi {
+                    check_graph(value.map(String::as_str).unwrap_or_default())?;
+                }
+                lavfi = false;
+            } else if GRAPH_OPTIONS.contains(&base) {
+                check_graph(value.map(String::as_str).unwrap_or_default())?;
             }
             i += 2;
         } else {
@@ -405,6 +498,139 @@ mod tests {
             o,
         ]);
         assert!(validate_ffmpeg_args(&roots(), &ok).is_ok());
+    }
+
+    #[test]
+    fn filter_names_respect_labels_quotes_and_escapes() {
+        assert_eq!(
+            filter_names(
+                "[0:v]scale=1920:1080,pad=1920:1080[a];[a][1:v]overlay@ov=x='if(lt(t,1),0,5)'[v]"
+            )
+            .unwrap(),
+            ["scale", "pad", "overlay"]
+        );
+        // `;` und `,` in '…' gehören zum Ausdruck, `\,` und `\;` zum Pfad.
+        assert_eq!(
+            filter_names(
+                r"geq=lum='p(X,Y)*if(eq(X,0),st(0,1),ld(0));zmq':a='x',lut3d=file=/a\,b\;c.cube"
+            )
+            .unwrap(),
+            ["geq", "lut3d"]
+        );
+        assert_eq!(filter_names("color=black:s=8x8").unwrap(), ["color"]);
+        for bad in ["scale='offen", "a,,b", "[x]", "Scale=1", "sca le", "[x", ""] {
+            assert!(filter_names(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn ffmpeg_args_allow_only_listed_filters() {
+        for f in [
+            "sendcmd",
+            "zmq",
+            "frei0r",
+            "ladspa",
+            "lv2",
+            "drawtext",
+            "subtitles",
+            "signature",
+            "Scale",
+        ] {
+            assert_eq!(
+                code(&[
+                    "-i",
+                    "a",
+                    "-filter_complex",
+                    &format!("[0:v]scale=2:2,{f}=x[v]"),
+                    OUT
+                ]),
+                "invalid_args",
+                "{f}"
+            );
+            assert_eq!(code(&["-i", "a", "-vf", f, OUT]), "invalid_args", "{f}");
+            assert_eq!(code(&["-i", "a", "-af", f, OUT]), "invalid_args", "{f}");
+            assert_eq!(
+                code(&["-i", "a", "-filter:v", f, OUT]),
+                "invalid_args",
+                "{f}"
+            );
+            assert_eq!(code(&["-f", "lavfi", "-i", f, OUT]), "invalid_args", "{f}");
+        }
+        // Ein `-i` ohne `-f lavfi` ist eine Datei, kein Filtergraph.
+        assert!(validate_ffmpeg_args(&roots(), &args(&["-i", "sendcmd.mov", OUT])).is_ok());
+        // Nach einer lavfi-Eingabe gilt das nächste `-i` wieder als Datei.
+        let mixed = args(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=stereo",
+            "-i",
+            "zmq.mov",
+            OUT,
+        ]);
+        assert!(validate_ffmpeg_args(&roots(), &mixed).is_ok());
+        assert_eq!(
+            code(&["-i", "a", "-filter_complex", "geq=lum='offen", OUT]),
+            "invalid_args"
+        );
+    }
+
+    #[test]
+    fn ffmpeg_args_allow_keyframe_export() {
+        // Aufbau wie `buildExport` für einen Clip mit Keyframes (Hald-CLUT, Deckkraft, Skalierung, Drehung, Position, Lautstärke).
+        let graph = concat!(
+            "[1:v]fps=25,setpts=PTS-STARTPTS+0,lut3d=file=/Users/x/Movies/Medienwerkstatt/A01_X/Cache/lut a.cube,format=rgb24[c1];",
+            "haldclutsrc=level=6:rate=25,trim=start=0:end=2.04,format=gbrp,",
+            "geq=r='if(eq(X,0),st(1,pow(2,if(lt((floor(T*25+0.5)),25),(floor(T*25+0.5))/25,1)))+st(2,1)+st(3,1),0);",
+            "st(4,(r(X,Y)/255*ld(1)-0.5)*ld(2)+0.5);clip(255*ld(4)+0.5,0,255)':g='g(X,Y)':b='b(X,Y)'[h1];",
+            "[c1][h1]haldclut=interp=tetrahedral,scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1,format=yuva420p,",
+            "fade=t=in:st=0:d=0.2:alpha=1,split[a1][b1];",
+            "[b1]alphaextract,geq=lum='p(X,Y)*if(eq(X,0),st(0,clip(1-T/2,0,1)),ld(0))+0.5'[m1];",
+            "[a1][m1]alphamerge,lutyuv=a=val*0.5+0.5,scale=w='max(2,floor(iw*(1+0.5*T)/2+0.5)*2)':h='max(2,floor(ih*1.5/2+0.5)*2)':eval=frame,",
+            "rotate=a='if(lt((floor(t*25+0.5)),25),0.1*t,0.17)':ow=2206:oh=2206:c=none[p1];",
+            "[0:v][p1]overlay=x='(W-w)/2+if(lt(t,1),0,30)':y='(H-h)/2+0':eval=frame:eof_action=pass[o1];[o1]null[vout];",
+            "[2:a]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,",
+            "volume='pow(10,(-3+if(lt((t*25),25),(t*25)/25*(-20),(-20)))/20)':eval=frame[a0];",
+            "[a0]amix=inputs=1:normalize=0:duration=longest[mix];[mix]apad,atrim=start=0:end=2,asetpts=PTS-STARTPTS[aout]"
+        );
+        let a = args(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=1920x1080:r=25:d=2",
+            "-ss",
+            "0",
+            "-t",
+            "2",
+            "-i",
+            "/Users/x/Movies/Medienwerkstatt/A01_X/Medien/a.mov",
+            "-ss",
+            "0",
+            "-t",
+            "2",
+            "-i",
+            "/Users/x/Movies/Medienwerkstatt/A01_X/Medien/a.mov",
+            "-filter_complex",
+            graph,
+            "-map",
+            "[vout]",
+            "-map",
+            "[aout]",
+            "-r",
+            "25",
+            "-s",
+            "1920x1080",
+            "-c:v",
+            "libx264",
+            "-b:v",
+            "16M",
+            "-pix_fmt",
+            "yuv420p",
+            "-preset",
+            "medium",
+            OUT,
+        ]);
+        validate_ffmpeg_args(&roots(), &a).unwrap();
     }
 
     #[test]

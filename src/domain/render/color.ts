@@ -42,3 +42,21 @@ export function applyColor(p: ColorParams, rgb: RGB): RGB {
   const s = 1 + p.saturation / 100;
   return [clamp01(y + (r - y) * s), clamp01(y + (g - y) * s), clamp01(y + (b - y) * s)];
 }
+
+/** Animierte Farbparameter (nur die mit Keyframes; die übrigen bleiben in der statischen LUT und stehen hier neutral). */
+export type AnimColor = { exposure: number; contrast: number; saturation: number };
+export const NEUTRAL_ANIM: Readonly<AnimColor> = { exposure: 0, contrast: 0, saturation: 0 };
+
+/**
+ * Animierte Farbe eines Pixels (0–1) nach der statischen LUT, mit denselben Formeln wie `applyColor`:
+ * × 2^Belichtung, Kontrast um 0,5, Sättigung als Mischung zur Rec.709-Luma, zuletzt auf 0–1 geklemmt.
+ * Die Vorschau rechnet das im Shader, der Export in einer Hald-CLUT je Bild (`filtergraph.ts`).
+ */
+export function applyAnimColor(a: AnimColor, rgb: RGB): RGB {
+  const gain = 2 ** a.exposure;
+  const k = 1 + a.contrast / 100;
+  const s = 1 + a.saturation / 100;
+  const [r, g, b] = rgb.map((v) => (v * gain - 0.5) * k + 0.5);
+  const y = luma(r, g, b);
+  return [clamp01(y + (r - y) * s), clamp01(y + (g - y) * s), clamp01(y + (b - y) * s)];
+}

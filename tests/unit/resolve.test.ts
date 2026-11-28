@@ -6,6 +6,7 @@ import { transitionOverhangs } from '../../src/domain/timeline/transitions';
 import { assignSlots } from '../../src/features/werkstatt/pool';
 import { lutData } from '../../src/domain/render/lut';
 import { applyColor } from '../../src/domain/render/color';
+import { quadRows } from '../../src/features/werkstatt/glPreview';
 
 const NEUTRAL: ColorParams = { exposure: 0, contrast: 0, highlights: 0, shadows: 0, temperature: 0, tint: 0, saturation: 0 };
 const TITLE: TitleParams = {
@@ -28,7 +29,7 @@ describe('resolveFrame – Bild', () => {
   it('ein Clip: Quellzeit = sourceIn + Abstand zum Start', () => {
     const s = seqOf([mkClip('a', 'V1', 10, 50, { sourceIn: 2 })]);
     const r = resolveFrame(s, MEDIA, 35);
-    expect(r.layers).toEqual([{ clipId: 'a', mediaId: 'm', sourceTime: 3, alpha: 1, lutKey: 'none' }]);
+    expect(r.layers).toEqual([{ clipId: 'a', mediaId: 'm', sourceTime: 3, alpha: 1, lutKey: 'none', motion: null, anim: null }]);
     expect(resolveFrame(s, MEDIA, 9).layers).toEqual([]);
     expect(resolveFrame(s, MEDIA, 60).layers).toEqual([]);
   });
@@ -244,5 +245,52 @@ describe('lutData', () => {
     const i = ((10 * 33 + 20) * 33 + 5) * 4;
     const [x, y, z] = applyColor(p, [5 / 32, 20 / 32, 10 / 32]);
     expect([d[i], d[i + 1], d[i + 2]]).toEqual([Math.round(x * 255), Math.round(y * 255), Math.round(z * 255)]);
+  });
+});
+
+describe('Keyframes in der Vorschau', () => {
+  const k = (t: number, v: number) => ({ t, v, ease: 'linear' as const });
+  it('Bewegung, Deckkraft × Überblendung und animierte Farbe bei Clip-Zeit', () => {
+    const s = seqOf([
+      mkClip('a', 'V1', 0, 50),
+      mkClip('b', 'V1', 50, 50, {
+        color: { ...NEUTRAL, exposure: 0.5, contrast: 30 },
+        motion: { scale: 100, posX: 0, posY: 0, rotation: 30, opacity: 100 },
+        keyframes: { scale: [k(0, 100), k(20, 200)], opacity: [k(0, 100), k(40, 20)], exposure: [k(0, 0), k(10, 1)] },
+      }),
+    ], { transitions: [dissolve] });
+    const at = (f: number) => resolveFrame(s, MEDIA, f).layers.find((l) => l.clipId === 'b')!;
+    expect(at(60).motion).toEqual({ scale: 1.5, rotation: 30, posX: 0, posY: 0 });
+    expect(at(70).alpha).toBeCloseTo(0.6);
+    // In der Überblendung (Bild 47, Clip-Zeit −3) gilt der erste Keyframe; alpha = Blende × Deckkraft.
+    expect(at(47).alpha).toBeCloseTo(0.2);
+    expect(at(55).anim).toEqual({ exposure: 0.5, contrast: 0, saturation: 0 });
+    // Die LUT kennt die animierte Belichtung nicht (neutral), den statischen Kontrast schon.
+    expect(at(55).lutKey).toBe([0, 30, 0, 0, 0, 0, 0].join('|'));
+    expect(resolveFrame(s, MEDIA, 10).layers[0]).toMatchObject({ motion: null, anim: null, alpha: 1 });
+  });
+  it('Lautstärke-Keyframes addieren sich zu gainDb', () => {
+    const s = seqOf([mkClip('a', 'A1', 0, 100, { gainDb: -6, keyframes: { volume: [k(0, 0), k(50, -20)] } })]);
+    expect(resolveFrame(s, MEDIA, 25).audio[0].gain).toBeCloseTo(10 ** (-16 / 20));
+    expect(resolveFrame(s, MEDIA, 80).audio[0].gain).toBeCloseTo(10 ** (-26 / 20));
+  });
+});
+
+describe('quadRows (Vorschau-Geometrie)', () => {
+  const rows = { x0: 0, x1: 0, x2: 0, y0: 0, y1: 0, y2: 0 };
+  const map = (r: typeof rows, a: number, b: number) => [r.x0 * a + r.x1 * b + r.x2, r.y0 * a + r.y1 * b + r.y2];
+  const toPx = ([x, y]: number[], W: number, H: number) => [((x + 1) / 2) * W, ((1 - y) / 2) * H];
+  it('ohne Bewegung = eingepasstes Rechteck', () => {
+    const r = quadRows({ x: 10, y: 20, w: 100, h: 50 }, 200, 100, null, rows);
+    expect(toPx(map(r, 0, 0), 200, 100).map((v) => Math.round(v * 1e9) / 1e9)).toEqual([10, 20]);
+    expect(toPx(map(r, 1, 1), 200, 100).map((v) => Math.round(v * 1e9) / 1e9)).toEqual([110, 70]);
+  });
+  it('Skalierung um die Mitte, Drehung im Uhrzeigersinn, Versatz', () => {
+    const full = { x: 0, y: 0, w: 200, h: 100 };
+    const half = quadRows(full, 200, 100, { scale: 0.5, rotation: 0, dx: 0, dy: 0 }, { ...rows });
+    expect(toPx(map(half, 0, 0), 200, 100).map((v) => Math.round(v))).toEqual([50, 25]);
+    const rot = quadRows(full, 200, 100, { scale: 1, rotation: Math.PI / 2, dx: 10, dy: -5 }, { ...rows });
+    // Rechte Mitte (200, 50) dreht im Uhrzeigersinn nach unten: (100, 150), dann + Versatz.
+    expect(toPx(map(rot, 1, 0.5), 200, 100).map((v) => Math.round(v))).toEqual([110, 145]);
   });
 });

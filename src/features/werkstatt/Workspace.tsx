@@ -4,7 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { getBackend } from '../../backend';
 import { DEFAULT_AUTOSAVE_MINUTES } from '../../backend/types';
 import { newSequence } from '../../domain/timeline/sequence';
-import type { MediaItem, Sequence } from '../../domain/timeline/types';
+import { COLOR_ANIM_PARAMS, hasColorAnimation } from '../../domain/timeline/keyframes';
+import type { Clip, MediaItem, Sequence } from '../../domain/timeline/types';
 import { useApp } from '../../state/appStore';
 import { FREE_DELIVERABLE_ID, exportStale, latestExport } from '../../state/submission';
 import { targetKey, useProject, type OpenTarget } from '../../state/projectStore';
@@ -92,10 +93,17 @@ function previewSequence(): () => Sequence {
     const ui = useWerkstatt.getState();
     if (!ui.colorBypass) return seq;
     const target = onKind(seq, primaryClip(seq, ui.selection), 'video');
-    if (!target?.color) return seq;
-    if (last && last.seq === seq && last.id === target.id) return last.out;
-    const out = { ...seq, clips: seq.clips.map((c) => (c.id === target.id ? { ...c, color: null } : c)) };
-    last = { seq, id: target.id, out };
+    if (!target?.color && !hasColorAnimation(target ?? {})) return seq;
+    if (last && last.seq === seq && last.id === target!.id) return last.out;
+    // Ohne statische und ohne animierte Farbe (Keyframes für Belichtung, Kontrast, Sättigung).
+    const strip = (c: Clip): Clip => {
+      if (!c.keyframes) return { ...c, color: null };
+      const keyframes = { ...c.keyframes };
+      for (const p of COLOR_ANIM_PARAMS) delete keyframes[p];
+      return { ...c, color: null, keyframes };
+    };
+    const out = { ...seq, clips: seq.clips.map((c) => (c.id === target!.id ? strip(c) : c)) };
+    last = { seq, id: target!.id, out };
     return out;
   };
 }

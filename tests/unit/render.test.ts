@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { newSequence } from '../../src/domain/timeline/sequence';
-import type { Clip, ColorParams, ExportPresetId, MediaItem, Sequence, TitleParams } from '../../src/domain/timeline/types';
-import { applyColor } from '../../src/domain/render/color';
+import type { Clip, ColorParams, Ease, ExportPresetId, Keyframe, MediaItem, Sequence, TitleParams } from '../../src/domain/timeline/types';
+import { valueAt } from '../../src/domain/timeline/keyframes';
+import { resolveFrame } from '../../src/domain/timeline/resolve';
+import { evalFfExpr } from './ffexpr';
+import { applyAnimColor, applyColor } from '../../src/domain/render/color';
 import { buildCubeLut } from '../../src/domain/render/lut';
 import { TITLE_FONTS, renderTitle, type TitleCtx } from '../../src/domain/render/titles';
 import { buildExport, escapeFilterPath, exportSize } from '../../src/domain/render/filtergraph';
@@ -452,9 +455,137 @@ describe('buildExport', () => {
   });
 });
 
+// ---- Export mit Keyframes ----
+
+const kf = (t: number, v: number, ease: Ease = 'linear'): Keyframe => ({ t, v, ease });
+/** Fixture plus Keyframes: V1-Clip „b“ mit Bewegung, Deckkraft und Belichtung, Ton „aa“ mit Lautstärke. */
+function keyedSeq(): Sequence {
+  const s = fixtureSeq();
+  return {
+    ...s,
+    clips: s.clips.map((c) => {
+      if (c.id === 'b') {
+        return {
+          ...c,
+          motion: { scale: 100, posX: 0, posY: 0, rotation: 15, opacity: 100 },
+          keyframes: {
+            scale: [kf(0, 100), kf(25, 150, 'easeInOut')],
+            posX: [kf(0, -200), kf(40, 300, 'hold'), kf(45, 0)],
+            opacity: [kf(10, 100), kf(49, 0, 'easeIn')],
+            exposure: [kf(0, 0), kf(30, 1)],
+          },
+        };
+      }
+      if (c.id === 'aa') return { ...c, keyframes: { volume: [kf(0, 0), kf(20, -30)] } };
+      return c;
+    }),
+  };
+}
+/** Wert einer Filteroption in '…' (erster Treffer nach `filter=`). */
+const optionOf = (graph: string, filter: string, opt: string): string => {
+  const at = graph.indexOf(`${filter}=`);
+  const m = new RegExp(`${opt}='([^']*)'`).exec(graph.slice(at));
+  if (at < 0 || !m) throw new Error(`${filter}:${opt} fehlt`);
+  return m[1];
+};
+
+describe('buildExport mit Keyframes', () => {
+  it('Clips ohne Keyframes bleiben auf dem bisherigen Weg (gleiche Argumente, auch mit Standard-Bewegung)', () => {
+    const plain = build(fixtureSeq()).args;
+    const s = fixtureSeq();
+    const withDefaults = { ...s, clips: s.clips.map((c) => ({ ...c, motion: { scale: 100, posX: 0, posY: 0, rotation: 0, opacity: 100 } })) };
+    expect(build(withDefaults).args).toEqual(plain);
+    expect(graphOf(plain)).not.toMatch(/eval=frame|haldclut|geq|rotate/);
+  });
+  const r = build(keyedSeq());
+  const g = graphOf(r.args);
+  it('Zeit ab setpts in Bildern der Sequenz, Farbe über die Hald-CLUT nach der LUT', () => {
+    expect(g).toContain('fps=25,setpts=PTS-STARTPTS+45,lut3d=file=/tmp/Cache/lut b.cube,format=rgb24[c');
+    expect(g).toMatch(/haldclutsrc=level=6:rate=25,trim=start=1\.76:end=4\.04,format=gbrp,geq=r='/);
+    expect(g).toMatch(/\[c(\d+)\]\[h\1\]haldclut=interp=tetrahedral,scale=1920:1080:force_original_aspect_ratio=decrease,setsar=1,format=yuva420p,fade=t=in:st=1\.8:d=0\.4:alpha=1,split/);
+  });
+  it('Bewegung: scale und rotate mit eval=frame bzw. durchsichtiger Füllung, overlay mit x/y', () => {
+    expect(g).toMatch(/alphamerge,scale=w='max\(2,floor\(iw\*\(.*\)\/2\+0\.5\)\*2\)':h='.*':eval=frame,rotate=a='0\.261799':ow=\d+:oh=\d+:c=none\[p\d+\]/);
+    expect(g).toMatch(/overlay=x='\(W-w\)\/2\+.*':y='\(H-h\)\/2\+0':eval=frame:eof_action=pass/);
+    // Ohne Keyframes für die Skalierung: feste Größe ohne eval=frame; feste Deckkraft über lutyuv.
+    const s = keyedSeq();
+    const st = { ...s, clips: s.clips.map((c) => (c.id === 'b' ? { ...c, motion: { scale: 50, posX: 10, posY: 0, rotation: 0, opacity: 40 }, keyframes: undefined } : c)) };
+    const gs = graphOf(build(st).args);
+    expect(gs).toContain("format=yuva420p,fade=t=in:st=1.8:d=0.4:alpha=1,lutyuv=a=val*0.4+0.5,scale=w='max(2,floor(iw*(0.5)/2+0.5)*2)':h='max(2,floor(ih*(0.5)/2+0.5)*2)'[p");
+    expect(gs).not.toContain('rotate');
+    expect(gs).toContain("overlay=x='(W-w)/2+10':y='(H-h)/2+0':eval=frame");
+  });
+  it('Ausdrücke = Vorschau: Position, Skalierung, Deckkraft und Lautstärke Bild für Bild', () => {
+    const c = keyedSeq().clips.find((x) => x.id === 'b')!;
+    const x = optionOf(g, 'overlay', 'x').replace('(W-w)/2+', '');
+    const sc = /iw\*\((.*)\)\/2\+0\.5\)\*2\)':h=/.exec(g)![1];
+    const op = /st\(0,clip\((.*),0,1\)\),ld\(0\)\)\+0\.5'/.exec(g)![1];
+    for (let f = 40; f < 110; f++) {
+      const t = f / 25;
+      expect(evalFfExpr(x, { t })).toBeCloseTo(valueAt(c.keyframes!.posX, f - 50, 0), 4);
+      expect(evalFfExpr(sc, { t })).toBeCloseTo(valueAt(c.keyframes!.scale, f - 50, 100) / 100, 5);
+      expect(evalFfExpr(op, { T: t })).toBeCloseTo(valueAt(c.keyframes!.opacity, f - 50, 100) / 100, 5);
+      const layer = resolveFrame(keyedSeq(), [mkMedia('m')], f).layers.find((l) => l.clipId === 'b');
+      if (layer && f >= 50) expect(layer.motion!.posX).toBeCloseTo(evalFfExpr(x, { t }), 4);
+    }
+    const vol = optionOf(g, 'volume', 'volume');
+    const a = keyedSeq().clips.find((x) => x.id === 'aa')!;
+    for (const t of [0, 0.2, 0.43, 0.8, 1.5]) {
+      expect(evalFfExpr(vol, { t })).toBeCloseTo(10 ** ((a.gainDb + valueAt(a.keyframes!.volume, t * 25, 0)) / 20), 5);
+    }
+    expect(g).toMatch(/volume='pow\(10,\(-3\+.*\)\/20\)':eval=frame/);
+  });
+  it('Hald-CLUT rechnet wie applyAnimColor (Identität bei 0, Belichtung +1 verdoppelt)', () => {
+    const geqR = /geq=r='([^']*)'/.exec(g)![1];
+    // Ein Pixel der CLUT (Werte 0…255) am Zeilenanfang (X = 0: Register werden gefüllt).
+    const px = (r: number, gg: number, b: number, T: number) =>
+      evalFfExpr(geqR.replace(/r\(X,Y\)/g, String(r)).replace(/g\(X,Y\)/g, String(gg)).replace(/b\(X,Y\)/g, String(b)), { X: 0, Y: 0, T });
+    expect(Math.trunc(px(153, 102, 51, 50 / 25))).toBe(153);
+    const want = applyAnimColor({ exposure: 1, contrast: 0, saturation: 0 }, [0.3, 0.2, 0.1])[0] * 255;
+    expect(Math.trunc(px(0.3 * 255, 0.2 * 255, 0.1 * 255, 80 / 25))).toBe(Math.trunc(want + 0.5));
+  });
+});
+
 // ---- Allowlist-Gang wie im Rust-Validator ----
 
-const allow = JSON.parse(readFileSync('src-tauri/ffmpeg-options.json', 'utf8')) as { flags: string[]; valueOptions: string[] };
+const allow = JSON.parse(readFileSync('src-tauri/ffmpeg-options.json', 'utf8')) as { flags: string[]; valueOptions: string[]; filters: string[] };
+/** Spiegel von `filter_names` (Rust): Trennung an `,`/`;` außerhalb von '…' und nach `\`, Marken und `@Instanz` weg. */
+function filterNames(graph: string): string[] | null {
+  const segs: string[] = [];
+  let cur = '';
+  let quoted = false;
+  for (let i = 0; i < graph.length; i++) {
+    const c = graph[i];
+    if (quoted) {
+      if (c === "'") quoted = false;
+      cur += c;
+    } else if (c === '\\') {
+      if (i + 1 >= graph.length) return null;
+      cur += c + graph[++i];
+    } else if (c === "'") {
+      quoted = true;
+      cur += c;
+    } else if (c === ',' || c === ';') {
+      segs.push(cur);
+      cur = '';
+    } else cur += c;
+  }
+  if (quoted) return null;
+  segs.push(cur);
+  const names: string[] = [];
+  for (const seg of segs) {
+    const m = /^\s*(?:\[[^\]]*\]\s*)*([^=@[\s]*)(?:@[A-Za-z0-9_]*)?\s*(.*)$/s.exec(seg);
+    if (!m || !/^[a-z0-9_]+$/.test(m[1]) || !(m[2] === '' || m[2].startsWith('=') || m[2].startsWith('['))) return null;
+    names.push(m[1]);
+  }
+  return names;
+}
+function checkGraph(graph: string | undefined): void {
+  const names = filterNames(graph ?? '');
+  if (!names) throw new Error(`Filtergraph nicht lesbar: ${graph}`);
+  const bad = names.find((n) => !allow.filters.includes(n));
+  if (bad) throw new Error(`Filter nicht erlaubt: ${bad}`);
+}
 const PROTOS = ['http', 'https', 'rtmp', 'rtmps', 'rtsp', 'tcp', 'udp', 'ftp', 'srt', 'tls', 'crypto', 'cache', 'async', 'subfile', 'concat', 'gopher', 'unix', 'data'];
 function isNetworkArg(arg: string): boolean {
   const a = arg.toLowerCase();
@@ -470,6 +601,7 @@ function walk(args: string[]): string[] {
   const outs: string[] = [];
   const bad = args.find(isNetworkArg);
   if (bad) throw new Error(`Netzwerk: ${bad}`);
+  let lavfi = false;
   for (let i = 0; i < args.length; ) {
     const a = args[i];
     if (a.length > 1 && a.startsWith('-')) {
@@ -478,6 +610,11 @@ function walk(args: string[]): string[] {
       const base = name.slice(1).split(':')[0];
       if (name.startsWith('--') || !allow.valueOptions.includes(base)) throw new Error(`Option nicht erlaubt: ${a}`);
       if (base === 'f' && ['tee', 'segment', 'stream_segment', 'ssegment', 'hls', 'dash', 'image2'].includes(args[i + 1]?.toLowerCase())) throw new Error('Format');
+      if (base === 'f') lavfi = args[i + 1]?.toLowerCase() === 'lavfi';
+      else if (base === 'i') {
+        if (lavfi) checkGraph(args[i + 1]);
+        lavfi = false;
+      } else if (['filter_complex', 'vf', 'af', 'filter'].includes(base)) checkGraph(args[i + 1]);
       i += 2;
     } else {
       outs.push(a);
@@ -495,6 +632,8 @@ describe('Export-Argumente gegen die gemeinsame Positivliste', () => {
     ['ohne Ton', seqOf([mkClip('a', 'V1', 0, 50)]), [mkMedia('m')], 'social916', undefined],
     ['mit Sicherheits-Limiter', fixtureSeq(), [mkMedia('m')], 'social169', { h264Encoder: 'libx264', limiter: true }],
     ['UHD und 1:1', fixtureSeq(), [mkMedia('m')], 'uhd', { h264Encoder: 'h264_videotoolbox', limiter: true }],
+    ['Keyframes: Bewegung, Deckkraft, Farbe, Lautstärke', keyedSeq(), [mkMedia('m')], 'social916', { h264Encoder: 'libx264' }],
+    ['Keyframes in HDR mit ProRes', keyedSeq(), [mkMedia('m', { hdr: true })], 'prores', { h264Encoder: 'libx264' }],
   ];
   for (const [name, s, m, p, o] of cases) {
     it(name, () => {
@@ -511,5 +650,9 @@ describe('Export-Argumente gegen die gemeinsame Positivliste', () => {
     expect(() => walk(['-foo', '1', '/x'])).toThrow();
     expect(() => walk(['-i', 'http://x', '/x'])).toThrow();
     expect(walk(['-i', 'a', '/out'])).toEqual(['/out']);
+    expect(() => walk(['-i', 'a', '-filter_complex', '[0:v]scale=2:2,sendcmd=c=x[v]', '/x'])).toThrow(/sendcmd/);
+    expect(() => walk(['-f', 'lavfi', '-i', 'zmq', '/x'])).toThrow(/zmq/);
+    expect(() => walk(['-i', 'a', '-vf', "geq=lum='offen", '/x'])).toThrow(/nicht lesbar/);
+    expect(filterNames("[a][b]overlay@o=x='if(lt(t,1),0,1);zmq':y=0[v],lut3d=file=/a\\,b")).toEqual(['overlay', 'lut3d']);
   });
 });

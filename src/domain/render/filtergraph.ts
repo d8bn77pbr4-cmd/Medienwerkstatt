@@ -1,5 +1,6 @@
 import type { Clip, MediaItem, Sequence } from '../timeline/types';
-import { NO_OVERHANG as NO_EXT, transitionOverhangs } from '../timeline/transitions';
+import { hasColorAnimation, hasGeometry, isAnimated, staticValue, toFfmpegExpr, type ExprTime } from '../timeline/keyframes';
+import { NO_OVERHANG as NO_EXT, transitionOverhangs, type Overhang } from '../timeline/transitions';
 import type { ExportPreset } from './presets';
 
 export type ExportAssets = {
@@ -55,6 +56,42 @@ export function exportRange(seq: Sequence): { inF: number; outF: number; ranged:
 }
 
 type Graph = { inputs: string[][]; chains: string[] };
+
+/** Stufe der Hald-CLUT für animierte Farbe (36 Stützstellen je Achse, 216×216 Pixel je Bild). */
+export const ANIM_CLUT_LEVEL = 6;
+
+/** Ausdruck in eine Filteroption setzen: Kommas und Strichpunkte sind in '…' geschützt (Ausdrücke enthalten keine '). */
+const q = (expr: string): string => `'${expr}'`;
+
+/**
+ * Hald-CLUT je Bild für animierte Belichtung, Kontrast und Sättigung (`applyAnimColor`): `haldclutsrc` liefert die
+ * Identität im Takt der Sequenz, `geq` rechnet auf ihren 216×216 Pixeln dieselben Formeln wie die Vorschau (RGB,
+ * Rec.709-Luma, zuletzt geklemmt). Die Werte je Bild stehen am Zeilenanfang in Registern (st/ld), damit die
+ * Keyframe-Kette nicht je Pixel läuft. `eq` wäre schneller, rechnet aber in YUV mit Festkomma und weicht sichtbar ab.
+ */
+function animColorClut(c: Clip, fps: number, fromSec: number, toSec: number): string {
+  const time: ExprTime = { tVar: 'T', start: c.start, snap: true };
+  const kf = (p: 'exposure' | 'contrast' | 'saturation', unit: number) =>
+    isAnimated(c, p) ? toFfmpegExpr(c.keyframes![p], fps, 0, unit, time) : '0';
+  const gain = isAnimated(c, 'exposure') ? `pow(2,${kf('exposure', 1)})` : '1';
+  const k = isAnimated(c, 'contrast') ? `1+${kf('contrast', 0.01)}` : '1';
+  const sat = isAnimated(c, 'saturation') ? `1+${kf('saturation', 0.01)}` : '1';
+  const pre = `if(eq(X,0),st(1,${gain})+st(2,${k})+st(3,${sat}),0)`;
+  const ch = (f: string, reg: number) => `st(${reg},(${f}(X,Y)/255*ld(1)-0.5)*ld(2)+0.5)`;
+  const common = `${pre};${ch('r', 4)};${ch('g', 5)};${ch('b', 6)};st(7,0.2126*ld(4)+0.7152*ld(5)+0.0722*ld(6))`;
+  const out = (reg: number) => q(`${common};clip(255*(ld(7)+(ld(${reg})-ld(7))*ld(3))+0.5,0,255)`);
+  return (
+    `haldclutsrc=level=${ANIM_CLUT_LEVEL}:rate=${num(fps)},trim=start=${num(Math.max(0, fromSec))}:end=${num(toSec)},format=gbrp,` +
+    `geq=r=${out(4)}:g=${out(5)}:b=${out(6)}`
+  );
+}
+
+/** Kantenlänge der Fläche für `rotate`: deckt die ganze Ausgabe um die (versetzte) Bildmitte ab, gerade. */
+function rotateSize(c: Clip, W: number, H: number, kx: number, ky: number): number {
+  const maxAbs = (p: 'posX' | 'posY') => Math.max(Math.abs(staticValue(c, p)), ...(c.keyframes?.[p] ?? []).map((x) => Math.abs(x.v)));
+  const r = Math.hypot(W, H) / 2 + Math.hypot(maxAbs('posX') * kx, maxAbs('posY') * ky);
+  return 2 * Math.ceil(r) + 2;
+}
 
 /** Fügt einen Eingang hinzu und gibt seinen Index zurück. */
 const addInput = (g: Graph, args: string[]): number => g.inputs.push(args) - 1;
@@ -124,6 +161,61 @@ export function buildExport(
   };
   const vext = transitionOverhangs(seq, 'dissolve', byId);
   const fit = `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1`;
+  /**
+   * Clip mit Keyframes, Bewegung oder Deckkraft. Die Zeit läuft hier ab `setpts` in Sekunden der Sequenz, damit alle
+   * Ausdrücke dieselbe Clip-Zeit sehen wie die Vorschau (`floor(t·fps + 0,5) − start`, siehe `toFfmpegExpr`).
+   * Farbe: statische LUT (animierte Parameter neutral), dann die Hald-CLUT je Bild. Bewegung/Deckkraft: eingepasst ohne
+   * Balken (außen durchsichtig, wie die Vorschau), Deckkraft über den Alphakanal (statisch `lutyuv`, animiert `geq` auf
+   * dem Alphakanal), dann `scale` und `rotate` (durchsichtige Füllung) mit `eval=frame` und zuletzt `overlay` mit x/y.
+   */
+  const animatedClip = (c: Clip, m: MediaItem, k: number, lut: string | undefined, e: Overhang, start: number, len: number): void => {
+    const id = ++n;
+    const time: ExprTime = { tVar: 't', start: c.start, snap: true };
+    const pre = [...(m.hdr ? [HDR_TO_SDR] : []), `fps=${num(fps)}`, `setpts=PTS-STARTPTS+${num(start * fps)}`];
+    if (lut) pre.push(`lut3d=file=${escapeFilterPath(lut)}`);
+    let head = `[${k}:v]${pre.join(',')}`;
+    if (hasColorAnimation(c)) {
+      // Bild gepackt (rgb24): haldclut vertauscht in ffmpeg 6.1 bei planarem gbrp die Kanäle; die CLUT darf gbrp sein.
+      g.chains.push(`${head},format=rgb24[c${id}]`);
+      g.chains.push(`${animColorClut(c, fps, start - 1 / fps, start + len + 1 / fps)}[h${id}]`);
+      head = `[c${id}][h${id}]haldclut=interp=tetrahedral`;
+    }
+    const fade = e.fadeIn > 0 ? [`fade=t=in:st=${num(start)}:d=${num(e.fadeIn)}:alpha=1`] : [];
+    if (!hasGeometry(c)) {
+      g.chains.push(`${head},${fit}${fade.length ? `,format=yuva420p,${fade[0]}` : ''}[p${id}]`);
+      g.chains.push(`${cur}[p${id}]overlay=eof_action=pass[o${id}]`);
+      cur = `[o${id}]`;
+      return;
+    }
+    const kx = W / seq.width;
+    const ky = H / seq.height;
+    const parts = [`scale=${W}:${H}:force_original_aspect_ratio=decrease`, 'setsar=1', 'format=yuva420p', ...fade];
+    if (isAnimated(c, 'opacity')) {
+      const o = toFfmpegExpr(c.keyframes!.opacity, fps, 100, 0.01, { ...time, tVar: 'T' });
+      g.chains.push(`${head},${parts.join(',')},split[a${id}][b${id}]`);
+      g.chains.push(`[b${id}]alphaextract,geq=lum=${q(`p(X,Y)*if(eq(X,0),st(0,clip(${o},0,1)),ld(0))+0.5`)}[m${id}]`);
+      head = `[a${id}][m${id}]alphamerge`;
+      parts.length = 0;
+    } else if (staticValue(c, 'opacity') !== 100) {
+      parts.push(`lutyuv=a=val*${num(staticValue(c, 'opacity') / 100)}+0.5`);
+    }
+    const scaled = isAnimated(c, 'scale') || staticValue(c, 'scale') !== 100;
+    if (scaled) {
+      const sc = toFfmpegExpr(c.keyframes?.scale, fps, staticValue(c, 'scale'), 0.01, time);
+      const dim = (v: 'iw' | 'ih') => q(`max(2,floor(${v}*(${sc})/2+0.5)*2)`);
+      parts.push(`scale=w=${dim('iw')}:h=${dim('ih')}${isAnimated(c, 'scale') ? ':eval=frame' : ''}`);
+    }
+    if (isAnimated(c, 'rotation') || staticValue(c, 'rotation') !== 0) {
+      const d = rotateSize(c, W, H, kx, ky);
+      const a = toFfmpegExpr(c.keyframes?.rotation, fps, staticValue(c, 'rotation'), Math.PI / 180, time);
+      parts.push(`rotate=a=${q(a)}:ow=${d}:oh=${d}:c=none`);
+    }
+    const px = toFfmpegExpr(c.keyframes?.posX, fps, staticValue(c, 'posX'), kx, time);
+    const py = toFfmpegExpr(c.keyframes?.posY, fps, staticValue(c, 'posY'), ky, time);
+    g.chains.push(`${head}${parts.length ? `,${parts.join(',')}` : ''}[p${id}]`);
+    g.chains.push(`${cur}[p${id}]overlay=x=${q(`(W-w)/2+${px}`)}:y=${q(`(H-h)/2+${py}`)}:eval=frame:eof_action=pass[o${id}]`);
+    cur = `[o${id}]`;
+  };
   for (const { clip: c, media: m } of videoClips(seq, byId)) {
     const e = vext.get(c.id) ?? NO_EXT;
     const start = c.start / fps - e.head;
@@ -136,6 +228,10 @@ export function buildExport(
         : ['-ss', num(Math.max(0, c.sourceIn - e.head)), '-t', num(len), '-i', path],
     );
     const lut = c.color ? assets.lutPathByClipId[c.id] : undefined;
+    if (hasGeometry(c) || hasColorAnimation(c)) {
+      animatedClip(c, m, k, lut, e, start, len);
+      continue;
+    }
     // lut3d vor scale/pad, damit die Letterbox-Balken nicht mitgegradet werden.
     const parts = [...(m.hdr ? [HDR_TO_SDR] : []), `fps=${num(fps)}`, ...(lut ? [`lut3d=file=${escapeFilterPath(lut)}`] : []), fit];
     if (e.fadeIn > 0) parts.push('format=yuva420p', `fade=t=in:st=0:d=${num(e.fadeIn)}:alpha=1`);
@@ -169,7 +265,11 @@ export function buildExport(
       const len = c.duration / fps + e.head + e.tail;
       const k = addInput(g, ['-ss', num(Math.max(0, c.sourceIn - e.head)), '-t', num(len), '-i', m.path]);
       const parts = ['asetpts=PTS-STARTPTS', `aresample=${AUDIO_RATE}`, 'aformat=channel_layouts=stereo'];
-      if (c.gainDb !== 0) parts.push(`volume=${num(c.gainDb)}dB`);
+      if (isAnimated(c, 'volume')) {
+        // Lautstärke-Keyframes (dB) zusätzlich zu gainDb; Zeit hier ab Zweig-Anfang (Clip-Anfang − Überhang), stetig.
+        const db = toFfmpegExpr(c.keyframes!.volume, fps, 0, 1, { tVar: 't', start: e.head * fps });
+        parts.push(`volume=${q(`pow(10,(${num(c.gainDb)}+${db})/20)`)}:eval=frame`);
+      } else if (c.gainDb !== 0) parts.push(`volume=${num(c.gainDb)}dB`);
       const own = { in: c.fadeIn / fps, out: c.fadeOut / fps };
       if (own.in > 0) parts.push(`afade=t=in:st=${num(e.head)}:d=${num(own.in)}`);
       if (own.out > 0) parts.push(`afade=t=out:st=${num(len - e.tail - own.out)}:d=${num(own.out)}`);
