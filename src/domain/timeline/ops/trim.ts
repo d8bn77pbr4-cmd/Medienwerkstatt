@@ -1,5 +1,5 @@
 import type { Clip, Frames, MediaItem, Sequence, TrackId } from '../types';
-import { EPS, clipEnd, edit, groupOf, isLocked, shiftAfter, unlockedIds, type OpOpts } from './common';
+import { EPS, clipEnd, cropClipKeys, edit, groupOf, isLocked, shiftAfter, unlockedIds, type OpOpts } from './common';
 
 type Bounds = { min: number; max: number };
 
@@ -58,11 +58,14 @@ export function trim(
     for (const c of d.clips) {
       if (!ids.has(c.id)) continue;
       if (edge === 'in') {
+        // Keyframes bleiben am Bild der Quelle: Anfang später → sie rücken nach vorn (und umgekehrt).
+        cropClipKeys(c, dlt, c.duration);
         if (!ripple) c.start += dlt;
         if (c.kind === 'media') c.sourceIn += dlt / d.fps;
         c.duration -= dlt;
         c.fadeIn = 0;
       } else {
+        cropClipKeys(c, 0, c.duration + dlt);
         c.duration += dlt;
         c.fadeOut = 0;
       }
@@ -102,9 +105,11 @@ export function roll(seq: Sequence, media: MediaItem[], leftId: string, rightId:
   return edit(seq, (d) => {
     for (const c of d.clips) {
       if (left.has(c.id)) {
+        cropClipKeys(c, 0, c.duration + dlt);
         c.duration += dlt;
         c.fadeOut = 0;
       } else if (right.has(c.id)) {
+        cropClipKeys(c, dlt, c.duration);
         c.start += dlt;
         c.duration -= dlt;
         if (c.kind === 'media') c.sourceIn += dlt / d.fps;

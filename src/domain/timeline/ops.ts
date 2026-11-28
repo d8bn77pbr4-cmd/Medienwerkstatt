@@ -4,3 +4,17 @@ export { liftDelete, rippleDelete, moveClips } from './ops/delete';
 export { trim, roll, rippleTrimToPlayhead } from './ops/trim';
 export { addTransition, removeTransition, setTransitionDuration } from './ops/transition';
 export type { OpOpts } from './ops/common';
+export {
+  setParamKeys,
+  setStaticParam,
+  startAnimation,
+  stopAnimation,
+  setParamValue,
+  toggleKeyAt,
+  deleteKeys,
+  moveParamKeys,
+  setKeysEase,
+  normalizeKeys,
+  type KeyRef,
+  type ValueTarget,
+} from './ops/keyframes';

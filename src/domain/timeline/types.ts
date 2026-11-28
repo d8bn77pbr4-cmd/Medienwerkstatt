@@ -41,6 +41,31 @@ export type TitleParams = {
   fadeOut: Frames;
 };
 
+/**
+ * Bewegung und Deckkraft eines Bild-Clips (Premiere: „Bewegung“, „Deckkraft“). Fehlt sie, gilt der Standard
+ * (100 %, Mitte, 0°, 100 %). Ohne Keyframes statisch; ein animierter Parameter nimmt die Werte seiner Keyframes.
+ */
+export type Motion = {
+  /** Skalierung in % um die Bildmitte (Standard 100). */
+  scale: number;
+  /** Versatz aus der Mitte in Pixeln der Sequenz (rechts bzw. unten positiv, Standard 0). */
+  posX: number;
+  posY: number;
+  /** Drehung in Grad im Uhrzeigersinn um die Bildmitte (Standard 0). */
+  rotation: number;
+  /** Deckkraft in % über den tieferen Spuren (Standard 100). */
+  opacity: number;
+};
+
+/** Animierbare Parameter. `volume` in dB (addiert sich zu `gainDb`), Farbe in den Einheiten von `ColorParams`. */
+export type AnimParam = 'scale' | 'posX' | 'posY' | 'rotation' | 'opacity' | 'volume' | 'exposure' | 'contrast' | 'saturation';
+
+/** Interpolation ab bzw. zu einem Keyframe (siehe `keyframes.ts`). */
+export type Ease = 'linear' | 'easeIn' | 'easeOut' | 'easeInOut' | 'hold';
+
+/** Ein Keyframe: Zeit in Bildern relativ zum Clip-Anfang (0 … duration), Wert in der Einheit des Parameters. */
+export type Keyframe = { t: Frames; v: number; ease: Ease };
+
 export type Clip = {
   id: string;
   trackId: TrackId;
@@ -56,6 +81,10 @@ export type Clip = {
   fadeOut: Frames;
   color: ColorParams | null;
   title: TitleParams | null;
+  /** Phase 2: Bewegung/Deckkraft (ältere Projekte: fehlt = Standard). */
+  motion?: Motion;
+  /** Phase 2: Keyframes je Parameter, nach `t` sortiert, `t` eindeutig (ältere Projekte: fehlt = keine). */
+  keyframes?: Partial<Record<AnimParam, Keyframe[]>>;
 };
 
 export type Track = {

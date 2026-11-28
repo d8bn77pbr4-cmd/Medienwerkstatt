@@ -1,4 +1,5 @@
-import { produce, type Draft } from 'immer';
+import { current, isDraft, produce, type Draft } from 'immer';
+import { cropKeyframes } from '../keyframes';
 import { defaultIdGen, type IdGen } from '../sequence';
 import type { Clip, Frames, MediaItem, Sequence } from '../types';
 
@@ -6,6 +7,15 @@ export type OpOpts = { idGen?: IdGen; ignoreLinks?: boolean };
 export const EPS = 1e-6;
 
 export const clipEnd = (c: Clip): Frames => c.start + c.duration;
+
+/** Keyframes eines (Entwurfs-)Clips auf den Ausschnitt [from, to] seiner bisherigen Zeit zuschneiden (`from` → 0). */
+export function cropClipKeys(c: Draft<Clip>, from: number, to: number): void {
+  if (!c.keyframes) return;
+  const kf = isDraft(c.keyframes) ? current(c.keyframes) : c.keyframes;
+  const next = cropKeyframes(kf as Clip['keyframes'], from, to);
+  if (next) c.keyframes = next;
+  else delete c.keyframes;
+}
 export const gen = (o: OpOpts): IdGen => o.idGen ?? defaultIdGen;
 export const isLocked = (s: Sequence, trackId: string): boolean => s.tracks.find((t) => t.id === trackId)?.locked ?? true;
 export const unlockedIds = (s: Sequence): string[] => s.tracks.filter((t) => !t.locked).map((t) => t.id);
@@ -51,6 +61,8 @@ export function tidy(d: Draft<Sequence>, media: MediaItem[] = []): void {
   for (const c of d.clips) {
     if (c.fadeIn > c.duration) c.fadeIn = c.duration;
     if (c.fadeOut > c.duration) c.fadeOut = c.duration;
+    // Sicherheitsnetz: Keyframes bleiben im Clip (0 … duration); der Wert am Rand bleibt als Keyframe erhalten.
+    if (c.keyframes && Object.values(c.keyframes).some((l) => l?.some((k) => k.t < 0 || k.t > c.duration))) cropClipKeys(c, 0, c.duration);
   }
   const order = new Map(d.tracks.map((t, i) => [t.id, i]));
   const cmp = (a: Clip, b: Clip) => a.start - b.start || (order.get(a.trackId) ?? 0) - (order.get(b.trackId) ?? 0);
@@ -73,6 +85,8 @@ export function groupOf(seq: Sequence, ids: string[], ignoreLinks: boolean): Cli
 
 /** Teilt `c` bei `at`; die linke Hälfte behält die Id. Gibt die rechte Hälfte zurück. */
 export function splitClip(d: Draft<Sequence>, c: Draft<Clip>, at: Frames, idGen: IdGen): Draft<Clip> {
+  const cut = at - c.start;
+  const kf = c.keyframes ? ((isDraft(c.keyframes) ? current(c.keyframes) : c.keyframes) as Clip['keyframes']) : undefined;
   const right: Clip = {
     ...c,
     id: idGen(),
@@ -81,7 +95,12 @@ export function splitClip(d: Draft<Sequence>, c: Draft<Clip>, at: Frames, idGen:
     sourceIn: c.kind === 'title' ? c.sourceIn : c.sourceIn + (at - c.start) / d.fps,
     fadeIn: 0,
   };
-  c.duration = at - c.start;
+  // Keyframes teilen sich auf beide Hälften auf; am Schnitt bekommt jede Hälfte einen Rand-Keyframe.
+  const rightKf = cropKeyframes(kf, cut, c.duration);
+  if (rightKf) right.keyframes = rightKf;
+  else delete right.keyframes;
+  cropClipKeys(c, 0, cut);
+  c.duration = cut;
   c.fadeOut = 0;
   for (const t of d.transitions) if (t.leftClipId === c.id) t.leftClipId = right.id;
   d.clips.push(right);
@@ -120,11 +139,14 @@ export function clearRange(d: Draft<Sequence>, trackId: string, from: Frames, to
     else if (c.start < from && clipEnd(c) > to) {
       const right = splitClip(d, c, to, idGen);
       right.linkId = null;
+      cropClipKeys(c, 0, from - c.start);
       c.duration = from - c.start;
     } else if (c.start < from) {
+      cropClipKeys(c, 0, from - c.start);
       c.duration = from - c.start;
       c.fadeOut = 0;
     } else {
+      cropClipKeys(c, to - c.start, c.duration);
       if (c.kind === 'media') c.sourceIn += (to - c.start) / d.fps;
       c.duration = clipEnd(c) - to;
       c.start = to;

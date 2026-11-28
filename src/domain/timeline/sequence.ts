@@ -1,3 +1,4 @@
+import { rescaleKeyframes } from './keyframes';
 import type { Sequence, Track } from './types';
 import { uuid } from '../uuid';
 
@@ -49,6 +50,7 @@ export function withFormat(seq: Sequence, f: SequenceFormat): Sequence {
     clips: seq.clips.map((c) => {
       const start = r(c.start);
       const duration = Math.max(1, r(c.start + c.duration) - start);
+      const keyframes = rescaleKeyframes(c.keyframes, k, duration);
       return {
         ...c,
         start,
@@ -56,6 +58,7 @@ export function withFormat(seq: Sequence, f: SequenceFormat): Sequence {
         fadeIn: Math.min(duration, r(c.fadeIn)),
         fadeOut: Math.min(duration, r(c.fadeOut)),
         title: c.title ? { ...c.title, fadeIn: r(c.title.fadeIn), fadeOut: r(c.title.fadeOut) } : null,
+        ...(keyframes ? { keyframes } : {}),
       };
     }),
     transitions: seq.transitions.map((t) => ({ ...t, duration: Math.max(1, r(t.duration)) })),

@@ -6,6 +6,7 @@ import { projectFolderFor } from '../domain/assignments/naming';
 import type { Assignment, ShotSize } from '../domain/assignments/types';
 import { folderOf, type FreeProject, type OpenedRef } from '../domain/projects';
 import { History } from '../domain/timeline/history';
+import { sanitizeProject } from '../domain/timeline/schema';
 import { newSequence, withFormat } from '../domain/timeline/sequence';
 import { projectSetting } from '../domain/timeline/settings';
 import type { ExportRecord, MediaItem, Project, ProjectSettings, Sequence } from '../domain/timeline/types';
@@ -283,7 +284,8 @@ export const useProject = create<ProjectStore>()((set, get) => {
       project = fresh;
       created = true;
     } else if (isProject(loaded.value)) {
-      project = loaded.value;
+      // Phase-2-Felder (Bewegung, Keyframes) prüfen; ältere Projekte bleiben unverändert.
+      project = sanitizeProject(loaded.value);
     } else {
       // Unlesbares Projekt nicht überschreiben.
       set({ status: 'error', loadError: 'Die Projektdatei ist beschädigt.' });
@@ -478,12 +480,13 @@ export const useProject = create<ProjectStore>()((set, get) => {
         throw new Error('Diese Version ließ sich nicht lesen. Es wurde nichts verändert.');
       }
       if (!isProject(restored)) throw new Error('Diese Version ist beschädigt. Es wurde nichts verändert.');
+      const version = sanitizeProject(restored);
       // Dann den aktuellen Stand als Version sichern, damit sich das Zurückholen umkehren lässt.
       if (!(await get().saveVersion(backupName))) throw new Error('Der aktuelle Stand ließ sich nicht sichern. Es wurde nichts verändert.');
       if (!stillHere()) throw new Error('Das Projekt wurde inzwischen gewechselt. Es wurde nichts verändert.');
       gesture = null;
-      history = new History(restored.sequences);
-      set({ project: restored, seq: activeOf(restored), canUndo: false, canRedo: false });
+      history = new History(version.sequences);
+      set({ project: version, seq: activeOf(version), canUndo: false, canRedo: false });
       scheduleSave();
       await flush();
     },
