@@ -266,3 +266,92 @@ test('Neuladen stellt Dokument, Ebenen und Pixel wieder her; App-Leiste wechselt
   await expect(page.locator('.proj-open')).toHaveCount(1);
   await expect(page.locator('.proj-open')).toContainText('Merkbild');
 });
+
+test('Auswahl: Rechteck aufziehen, ⌫ löscht nur darin, ⌘J kopiert die Auswahl; Füllen, Verlauf und Pipette', async ({ page }) => {
+  await page.goto('/projekte?seed=e2e-research-1');
+  await createBild(page, 'Auswahl');
+  // ⌥⌫ ohne Auswahl füllt die ganze Ebene mit der Vordergrundfarbe (Schwarz)
+  await page.keyboard.press('Alt+Backspace');
+  await frames(page);
+  const a = await docToScreen(page, 100, 100, 1280, 720);
+  const b = await docToScreen(page, 400, 300, 1280, 720);
+  expect((await pixelAt(page, a)).slice(0, 3)).toEqual([0, 0, 0]);
+  // Auswahlrechteck und löschen
+  await page.keyboard.press('m');
+  await drag(page, { x: 300, y: 200 }, { x: 500, y: 400 });
+  await page.keyboard.press('Backspace');
+  await frames(page);
+  expect((await pixelAt(page, b)).slice(0, 3)).toEqual([255, 255, 255]);
+  expect((await pixelAt(page, a)).slice(0, 3)).toEqual([0, 0, 0]);
+  await expect(steps(page).last()).toHaveText('Löschen');
+  // ⌘J mit Auswahl: neue Ebene nur aus der Auswahl
+  await page.keyboard.press('Meta+j');
+  await expect(layerNames(page)).toHaveText(['Ebene 2', 'Ebene 1']);
+  await expect(steps(page).last()).toHaveText('Ebene durch Kopie');
+  await page.keyboard.press('Meta+d');
+  // Füllwerkzeug mit Toleranz: weißes Loch in Ebene 1 rot füllen
+  await page.getByRole('button', { name: /^Ebene 1/ }).click();
+  await page.getByRole('button', { name: 'Vordergrundfarbe #000000 – ändern' }).click();
+  const color = page.getByRole('dialog', { name: 'Vordergrundfarbe' });
+  await color.getByLabel('Hex').fill('#ff0000');
+  await color.getByLabel('Hex').press('Enter');
+  await expect(color).toHaveCount(0);
+  await page.keyboard.press('g');
+  await page.mouse.click(b.x, b.y);
+  await frames(page);
+  expect((await pixelAt(page, b)).slice(0, 3)).toEqual([255, 0, 0]);
+  expect((await pixelAt(page, a)).slice(0, 3)).toEqual([0, 0, 0]);
+  // Pipette: ⌥-Klick nimmt Schwarz als Hintergrundfarbe
+  await page.keyboard.press('i');
+  await page.keyboard.down('Alt');
+  await page.mouse.click(a.x, a.y);
+  await page.keyboard.up('Alt');
+  await expect(page.getByRole('button', { name: 'Hintergrundfarbe #000000 – ändern' })).toBeVisible();
+  // Verlauf (⇧G) von Rot nach Schwarz über die ganze Ebene
+  await page.keyboard.press('Shift+g');
+  await expect(page.getByRole('button', { name: 'Verlaufswerkzeug (G)' })).toHaveAttribute('aria-pressed', 'true');
+  await drag(page, { x: 0, y: 360 }, { x: 1280, y: 360 });
+  const left = await pixelAt(page, await docToScreen(page, 20, 600, 1280, 720));
+  const right = await pixelAt(page, await docToScreen(page, 1260, 600, 1280, 720));
+  expect(left[0]).toBeGreaterThan(230);
+  expect(right[0]).toBeLessThan(25);
+  await expect(steps(page).last()).toHaveText('Verlauf');
+  // D und X
+  await page.keyboard.press('d');
+  await page.keyboard.press('x');
+  await expect(page.getByRole('button', { name: 'Vordergrundfarbe #ffffff – ändern' })).toBeVisible();
+});
+
+test('Bild platzieren, Verschieben mit Pfeiltasten, ⌘S und „Ältere Version …“ holen den Stand zurück; Tastenkürzel-Übersicht', async ({ page }) => {
+  await page.goto('/projekte?seed=e2e-research-1');
+  await createBild(page, 'Collage');
+  await page.getByRole('button', { name: 'Bild platzieren …' }).click();
+  await expect(layerNames(page)).toHaveText(['frame', 'Ebene 1']);
+  await expect(steps(page).last()).toHaveText('Bild platzieren');
+  await page.keyboard.press('v');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Shift+ArrowDown');
+  await page.keyboard.press('ArrowRight');
+  await expect(steps(page)).toHaveText(['Öffnen', 'Bild platzieren', 'Verschieben']);
+  await page.keyboard.press('Meta+s');
+  await waitSaved(page);
+  // danach löschen und die Version zurückholen
+  await page.getByRole('button', { name: 'Ebene löschen' }).click();
+  await expect(layerNames(page)).toHaveText(['Ebene 1']);
+  await page.getByRole('button', { name: 'Ältere Version …' }).click();
+  const ver = page.getByRole('dialog', { name: 'Ältere Version' });
+  await ver.getByRole('button', { name: /wiederherstellen$/ }).first().click();
+  await ver.getByRole('button', { name: 'Wiederherstellen' }).click();
+  await expect(ver).toHaveCount(0);
+  await expect(layerNames(page)).toHaveText(['frame', 'Ebene 1']);
+  await expect(page.getByRole('status').filter({ hasText: 'geladen' })).toBeVisible();
+  await expect(steps(page)).toHaveText(['Version geladen']);
+  // Tastenkürzel-Übersicht (⌘/)
+  await page.keyboard.press('Meta+/');
+  const keys = page.getByRole('dialog', { name: 'Tastenkürzel – Bild' });
+  await expect(keys).toContainText('Auswahl aufheben');
+  await expect(keys).toContainText('⌥⌘0');
+  expect(await axe(page)).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(keys).toHaveCount(0);
+});

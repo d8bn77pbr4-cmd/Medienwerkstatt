@@ -86,6 +86,10 @@ const hardBrush = (dir: 1 | -1) => {
   ui().setPaint(which, { hardness: stepHardness(ui()[which].hardness, dir) });
 };
 const tool = (t: BildTool) => () => chooseTool(t);
+const cycle = (g: 'marquee' | 'fill' | 'shape') => {
+  if (ui().editing) act.commitText();
+  ui().cycle(g);
+};
 const onMove = (fn: () => void) => () => {
   if (ui().tool === 'move') fn();
 };
@@ -134,15 +138,15 @@ export function BildWorkspace({ project }: { project: BildProject }) {
     () => ({
       'tool.move': tool('move'),
       'tool.marquee': tool('marquee'),
-      'tool.marqueeCycle': () => ui().cycle('marquee'),
+      'tool.marqueeCycle': () => cycle('marquee'),
       'tool.lasso': tool('lasso'),
       'tool.brush': tool('brush'),
       'tool.eraser': tool('eraser'),
       'tool.fill': tool('fill'),
-      'tool.fillCycle': () => ui().cycle('fill'),
+      'tool.fillCycle': () => cycle('fill'),
       'tool.text': tool('text'),
       'tool.shape': tool('shape'),
-      'tool.shapeCycle': () => ui().cycle('shape'),
+      'tool.shapeCycle': () => cycle('shape'),
       'tool.crop': tool('crop'),
       'tool.eyedropper': tool('eyedropper'),
       'tool.hand': tool('hand'),

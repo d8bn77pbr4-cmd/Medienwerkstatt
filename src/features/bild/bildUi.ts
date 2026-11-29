@@ -106,9 +106,10 @@ export const useBildUi = create<BildUi>()((set, get) => ({
   },
   cycle(group) {
     const s = get();
-    if (group === 'marquee') set({ tool: 'marquee', marquee: s.tool === 'marquee' ? (s.marquee === 'rect' ? 'ellipse' : 'rect') : s.marquee });
-    else if (group === 'fill') set({ tool: 'fill', fillMode: s.tool === 'fill' ? (s.fillMode === 'fill' ? 'gradient' : 'fill') : s.fillMode });
-    else set({ tool: 'shape', shapeKind: s.tool === 'shape' ? (s.shapeKind === 'rect' ? 'ellipse' : 'rect') : s.shapeKind });
+    // Wie Photoshop: ⇧+Taste wählt immer das nächste Werkzeug der Gruppe (auch aus einem anderen Werkzeug heraus).
+    if (group === 'marquee') set({ tool: 'marquee', marquee: s.marquee === 'rect' ? 'ellipse' : 'rect', notice: null });
+    else if (group === 'fill') set({ tool: 'fill', fillMode: s.fillMode === 'fill' ? 'gradient' : 'fill', notice: null });
+    else set({ tool: 'shape', shapeKind: s.shapeKind === 'rect' ? 'ellipse' : 'rect', notice: null });
   },
   setPaint(which, patch) {
     const cur = get()[which];
