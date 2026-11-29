@@ -1,0 +1,49 @@
+/* Werkstatt: immer dunkel, unabhängig vom Modus (Spec §10.2). Auf der Werkstatt-Route tragen auch
+   Seitenleiste und Kopfleiste die dunklen Werte (.shell.is-werkstatt), damit nichts Helles über
+   der Arbeitsfläche liegt. */
+.werkstatt,
+.shell.is-werkstatt {
+  --bg: #1c1c1e;
+  --surface: #2c2c2e;
+  --surface-2: #3a3a3c;
+  --surface-3: #3a3a3c;
+  --monitor: #1e1e1e;
+  --ink: #f5f5f7;
+  --ink-2: #d1d1d6;
+  --muted: #98989d;
+  --line: #38383a;
+  --line-strong: #48484a;
+  --accent: #7aa2ff;
+  --on-accent: #0a1a45;
+  --good: #30d158;
+  --bad: #ff453a;
+  --sig-warn: #ff453a;
+  --sig-care: #ffd60a;
+  --sig-tip: #30d158;
+  --sig-info: #7aa2ff;
+  --sig-date: #bf9bff;
+  --glass: rgba(28, 28, 30, 0.72);
+  --fs-body: 13px;
+  --fs-sub: 13px;
+  --fs-caption: 12px;
+  color-scheme: dark;
+  color: var(--ink);
+}
+.shell.is-werkstatt { background-color: #1c1c1e; }
+.werkstatt {
+  font-size: var(--fs-body);
+  background-color: #1c1c1e;
+}
+
+/* App-Leiste der Werkstatt (Kopfleiste): Segmentsteuerung; Wechsel nie animiert */
+.appbar { display: inline-flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--surface-2); }
+.appbar-item {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 12px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--ink-2); font: inherit; font-size: 12px; cursor: pointer;
+}
+.appbar-item:hover { color: var(--ink); }
+.appbar-item[aria-pressed='true'] { background: #636366; color: var(--ink); font-weight: 600; }
+.appbar-item.is-soon { cursor: default; color: var(--ink-2); }
+.appbar-soon {
+  padding: 0 5px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); font-size: 12px; line-height: 14px; color: var(--ink-2);
+}

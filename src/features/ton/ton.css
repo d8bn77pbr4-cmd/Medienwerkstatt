@@ -1,0 +1,40 @@
+/* Ton: immer dunkel wie die Werkstatt, macOS-Dichte (Grundschrift 13 px, nie unter 12 px). Zeiger und Wiedergabe werden nie animiert. */
+.ws.ton { min-height: 640px; }
+.ton-empty { flex: 1; display: grid; place-content: center; justify-items: center; gap: 12px; padding: 24px; text-align: center; }
+.ton-mid { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 300px; }
+.ton-center { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.ton-wave { flex: 1; min-height: 160px; background: #161618; overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none; }
+.ton-wave canvas { display: block; cursor: crosshair; }
+.ton-edit { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.ton-sep { width: 1px; height: 18px; background: var(--line); }
+.ton-inline { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.ton-inline label { color: var(--ink-2); }
+.werkstatt .ton-inline input[type='number'], .werkstatt .ton-inline select { min-height: 24px; padding: 1px 6px; font-size: 12px; width: 72px; }
+.werkstatt .ton-inline select { width: auto; }
+.ton-transport { flex: none; display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px; background: var(--surface); border-top: 1px solid var(--line); }
+.ton-scroll { flex: 1; min-width: 60px; max-width: 280px; }
+.ton-time { font-variant-numeric: tabular-nums; font-size: 13px; min-width: 64px; text-align: right; }
+.ton-sel { flex: 1; min-width: 0; margin-left: 8px; color: var(--ink-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ton-notice { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 10px; font-size: 12px; background: var(--surface-2); border-top: 1px solid var(--line); }
+.ton-side { min-height: 0; overflow: auto; padding: 8px 10px; background: var(--surface); border-left: 1px solid var(--line); display: grid; align-content: start; gap: 10px; }
+.ton-card { padding-top: 8px; border-top: 1px solid var(--line); }
+.ton-markers { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.ton-markers li { display: grid; grid-template-columns: auto minmax(0, 1fr) 24px; align-items: center; gap: 6px; }
+.ton-mtime { font-variant-numeric: tabular-nums; font-size: 12px; }
+.werkstatt .ton-markers input[type='text'] { min-height: 24px; padding: 1px 6px; font-size: 12px; width: 100%; }
+.ton-history { margin: 0; padding-left: 18px; font-size: 12px; color: var(--ink-2); }
+.ton-history .is-current { color: var(--ink); font-weight: 650; }
+
+/* Effekte-Menü */
+.ton-menu { position: relative; }
+.ton-menu-list { position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 200px; padding: 4px; display: grid; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); }
+.ton-menu-item { padding: 6px 10px; text-align: left; font-size: 13px; background: transparent; border: 0; border-radius: 5px; color: var(--ink); cursor: pointer; }
+.ton-menu-item:hover, .ton-menu-item:focus-visible { background: var(--surface-2); outline: none; }
+
+/* Effekt-Dialoge */
+.ton-params { display: grid; gap: 6px; margin: 8px 0; }
+.ton-field { display: grid; grid-template-columns: minmax(0, 1fr) 96px 36px; align-items: center; gap: 6px; font-size: 13px; }
+.ton-field > label { min-width: 0; }
+.ton-unit { color: var(--ink-2); font-size: 12px; }
+.ton-band { margin: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; display: grid; gap: 4px; }
+.ton-band legend { padding: 0 4px; font-size: 12px; color: var(--ink-2); }
