@@ -1,6 +1,7 @@
 import type { BildDoc } from '../domain/bild/types';
 import type { BildVersion } from '../domain/bild/version';
 import type { MotionDoc } from '../domain/motion/types';
+import type { MotionVersion } from '../domain/motion/version';
 import type { AppState, LibraryBackend, LoadResult, Measurements, MediaItem, Project, Segment, UrlCheck, VersionInfo } from './types';
 
 export interface Backend {
@@ -33,10 +34,10 @@ export interface Backend {
   loadMotion(dir: string): Promise<LoadResult<MotionDoc>>;
   /** `motion.json` atomar sichern; Rust lehnt ein ungültiges Dokument ab. Bilder schreibt `writeFile` (`Bilder/<id>.png`). */
   saveMotion(dir: string, doc: MotionDoc): Promise<void>;
-  /** Sicherungsversion: Kopie des gespeicherten `motion.json` in `Auto-Save/<name>` (gleiche Liste `listProjectVersions`). */
+  /** Sicherungsversion: gespeichertes `motion.json` samt Bildern der Bildebenen in `Auto-Save/<name>` (gleiche Liste `listProjectVersions`). */
   saveMotionVersion(dir: string, name: string): Promise<void>;
-  /** Liest eine Motion-Version (schreibt nichts); unlesbar: Fehler. */
-  restoreMotionVersion(dir: string, name: string): Promise<MotionDoc>;
+  /** Liest eine Motion-Version (Dokument und Bilder; schreibt nichts); unlesbar: Fehler. */
+  restoreMotionVersion(dir: string, name: string): Promise<MotionVersion>;
   /** Löscht die Zwischenbilder `Render/frames/` des Projekts (fehlt der Ordner: nichts). */
   clearRenderFrames(dir: string): Promise<void>;
   /** Bytes einer PNG-/JPG-Datei unter dem Projekt-Stamm (Pixelebenen, platzierte Bilder); fehlt sie, `null`. */

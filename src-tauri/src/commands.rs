@@ -471,30 +471,89 @@ pub async fn save_motion(app: AppHandle, dir: String, doc: Value) -> CmdResult<(
     blocking(move || save_json(&path, &doc)).await
 }
 
-/// Kopiert das gespeicherte `motion.json` nach `Auto-Save/<name>` (Bilder bleiben im Projektordner).
+/// Inhalt einer Motion-Version: `{ "motionVersion": 1, "doc": …, "images": { "Bilder/<id>.png": "<Base64>" } }` aus `motion.json` und den
+/// Bildern der Bildebenen (Dateien unter `Bilder/`; fehlt eine, bleibt der Eintrag leer). So ist jede Version für sich vollständig.
+pub fn build_motion_version(dir: &Path) -> CmdResult<Vec<u8>> {
+    let doc: Value = serde_json::from_slice(&fs::read(dir.join(MOTION_FILE))?)
+        .map_err(|e| CmdError::new("parse", e.to_string()))?;
+    if !valid_motion_value(&doc) {
+        return Err(CmdError::new("parse", "Motion-Dokument ist nicht gültig"));
+    }
+    let mut images = serde_json::Map::new();
+    for l in doc["layers"].as_array().into_iter().flatten() {
+        let Some(file) = l.get("file").and_then(Value::as_str) else {
+            continue;
+        };
+        if !valid_motion_image(file) {
+            continue;
+        }
+        match fs::read(dir.join(file)) {
+            Ok(bytes) => {
+                images.insert(
+                    file.to_string(),
+                    Value::String(base64::engine::general_purpose::STANDARD.encode(bytes)),
+                );
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    serde_json::to_vec(&json!({ "motionVersion": 1, "doc": doc, "images": images }))
+        .map_err(|e| CmdError::new("parse", e.to_string()))
+}
+
+/// Bilddatei einer Ebene: `Bilder/<Name>.png|jpg|jpeg` mit einfachem Namen (kein Pfadtrick).
+fn valid_motion_image(file: &str) -> bool {
+    let Some(name) = file.strip_prefix("Bilder/") else {
+        return false;
+    };
+    let lower = name.to_ascii_lowercase();
+    let stem = [".png", ".jpg", ".jpeg"]
+        .iter()
+        .find_map(|e| lower.strip_suffix(e));
+    stem.is_some_and(|s| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    })
+}
+
+fn valid_motion_version(v: &Value) -> bool {
+    v.get("motionVersion") == Some(&json!(1))
+        && v.get("doc").is_some_and(valid_motion_value)
+        && v.get("images").and_then(Value::as_object).is_some_and(|m| {
+            m.iter()
+                .all(|(k, x)| valid_motion_image(k) && x.is_string())
+        })
+}
+
+/// Sichert Dokument und Bilder als eine Datei `Auto-Save/<name>` (Bilder bleiben zusätzlich im Projektordner).
 #[tauri::command]
 pub async fn save_motion_version(app: AppHandle, dir: String, name: String) -> CmdResult<()> {
-    let doc = project_dir_checked(&app, &dir)?.join(MOTION_FILE);
+    let base = project_dir_checked(&app, &dir)?;
     let target = project_versions_dir(&app, &dir)?;
     blocking(move || {
-        if !valid_motion_shape(&fs::read(&doc)?) {
-            return Err(CmdError::new("parse", "Motion-Dokument ist nicht gültig"));
-        }
-        versions::save_version(&doc, &target, &name, versions::KEEP_VERSIONS)
+        let bytes = build_motion_version(&base)?;
+        versions::save_version_bytes(&target, &name, &bytes, versions::KEEP_VERSIONS)
     })
     .await
 }
 
-/// Liest eine Motion-Version; geschrieben wird nichts.
+/// Liest eine Motion-Version (Dokument und Bilder); geschrieben wird nichts. Ältere Versionen (nur `motion.json`) kommen ohne Bilder.
 #[tauri::command]
 pub async fn restore_motion_version(app: AppHandle, dir: String, name: String) -> CmdResult<Value> {
     let target = project_versions_dir(&app, &dir)?;
     blocking(move || {
         let bytes = versions::read_version(&target, &name)?;
-        if !valid_motion_shape(&bytes) {
+        let v: Value =
+            serde_json::from_slice(&bytes).map_err(|e| CmdError::new("parse", e.to_string()))?;
+        if valid_motion_value(&v) {
+            return Ok(json!({ "motionVersion": 1, "doc": v, "images": {} }));
+        }
+        if !valid_motion_version(&v) {
             return Err(CmdError::new("parse", "Diese Version ist beschädigt"));
         }
-        serde_json::from_slice::<Value>(&bytes).map_err(|e| CmdError::new("parse", e.to_string()))
+        Ok(v)
     })
     .await
 }
@@ -1195,6 +1254,29 @@ mod tests {
             assert!(!valid_bild_value(&v), "{layer}");
         }
         assert!(!valid_bild_shape(b"{kaputt"));
+    }
+
+    #[test]
+    fn motion_version_embeds_layer_images() {
+        let d = std::env::temp_dir().join(format!("mw-motion-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(d.join("Bilder")).unwrap();
+        assert!(build_motion_version(&d).is_err());
+        let doc = json!({"version":1,"width":1920,"height":1080,"fps":25,"durationFrames":125,"background":null,
+            "layers":[{"id":"a","kind":"image","file":"Bilder/a.png"},{"id":"b","kind":"image","file":"Bilder/fehlt.jpg"},
+                      {"id":"c","kind":"image","file":"Bilder/../x.png"},{"id":"d","kind":"text"}]});
+        save_json(&d.join(MOTION_FILE), &doc).unwrap();
+        fs::write(d.join("Bilder").join("a.png"), [137u8, 80, 78, 71]).unwrap();
+        fs::write(d.join("Bilder").join("alt.png"), [1u8]).unwrap();
+        let v: Value = serde_json::from_slice(&build_motion_version(&d).unwrap()).unwrap();
+        assert!(valid_motion_version(&v));
+        let images = v["images"].as_object().unwrap();
+        assert_eq!(images.len(), 1, "nur vorhandene, gültige Bilder der Ebenen");
+        assert_eq!(images["Bilder/a.png"], json!("iVBORw=="));
+        let mut broken = v.clone();
+        broken["images"]["../x.png"] = json!("AA==");
+        assert!(!valid_motion_version(&broken));
+        assert!(valid_motion_image("Bilder/a-1_b.JPEG") && !valid_motion_image("Bilder/a/b.png"));
+        fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

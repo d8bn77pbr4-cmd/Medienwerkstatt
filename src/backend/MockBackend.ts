@@ -6,6 +6,7 @@ import { sanitizeBildDoc } from '../domain/bild/doc';
 import type { BildDoc } from '../domain/bild/types';
 import { sanitizeMotionDoc } from '../domain/motion/doc';
 import type { MotionDoc } from '../domain/motion/types';
+import { parseMotionVersion, type MotionVersion } from '../domain/motion/version';
 import { base64ToBytes, bytesToBase64, parseBildVersion, type BildVersion } from '../domain/bild/version';
 
 /**
@@ -297,14 +298,20 @@ export class MockBackend implements Backend {
     if (!doc) throw { code: 'io', message: 'Kein gespeichertes Motion-Dokument' };
     const map = this.projectVersions.get(dir) ?? new Map<string, StoredVersion>();
     this.projectVersions.set(dir, map);
-    putVersion(map, name, JSON.stringify(doc));
+    // Wie im echten Backend: Dokument samt den Bildern der Bildebenen.
+    const images: Record<string, string> = {};
+    for (const l of doc.layers) {
+      const bytes = l.kind === 'image' ? this.files.get(`${dir}/${l.file}`) : undefined;
+      if (l.kind === 'image' && bytes) images[l.file] = bytesToBase64(bytes);
+    }
+    putVersion(map, name, JSON.stringify({ motionVersion: 1, doc, images }));
   }
-  async restoreMotionVersion(dir: string, name: string): Promise<MotionDoc> {
+  async restoreMotionVersion(dir: string, name: string): Promise<MotionVersion> {
     checkVersionName(name);
     const v = this.projectVersions.get(dir)?.get(name);
-    const doc = v ? sanitizeMotionDoc(JSON.parse(v.json)) : null;
-    if (!doc) throw { code: 'parse', message: v ? 'Diese Version ist beschädigt' : 'Version nicht gefunden' };
-    return doc;
+    const version = v ? parseMotionVersion(JSON.parse(v.json)) : null;
+    if (!version) throw { code: 'parse', message: v ? 'Diese Version ist beschädigt' : 'Version nicht gefunden' };
+    return version;
   }
   async clearRenderFrames(dir: string): Promise<void> {
     for (const path of [...this.files.keys()]) if (path.startsWith(`${dir}/Render/frames/`)) this.files.delete(path);

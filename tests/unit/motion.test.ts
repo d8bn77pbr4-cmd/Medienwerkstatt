@@ -171,3 +171,20 @@ describe('Motion: Rendern (ffmpeg-Aufruf)', () => {
     expect(args).toContain('300');
   });
 });
+
+describe('Motion: Versionen enthalten die Bilder', () => {
+  it('Sicherungsversion trägt Dokument und Bild; Lesen liefert beides', async () => {
+    const { MockBackend } = await import('../../src/backend/MockBackend');
+    const b = new MockBackend();
+    const dir = '/mock/Motion-Versionstest';
+    const layer = { ...newTextLayer(setup, 'img1'), kind: 'image' as const, file: 'Bilder/img1.png', w: 10, h: 10 };
+    const withImage = { ...doc(), layers: [layer as never] };
+    await b.writeFile(dir, 'Bilder/img1.png', new Uint8Array([137, 80, 78, 71]));
+    await b.saveMotion(dir, withImage);
+    await b.saveMotionVersion(dir, '2026-11-28 10-00-00.json');
+    const v = await b.restoreMotionVersion(dir, '2026-11-28 10-00-00.json');
+    expect(v.doc.layers.map((l) => l.id)).toEqual(['img1']);
+    expect(Object.keys(v.images)).toEqual(['Bilder/img1.png']);
+    expect(v.images['Bilder/img1.png']).toBe('iVBORw==');
+  });
+});

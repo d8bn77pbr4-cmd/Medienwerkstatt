@@ -3,7 +3,9 @@ import { getBackend } from '../backend';
 import type { Backend } from '../backend/Backend';
 import type { VersionInfo } from '../backend/types';
 import { newMotionDoc, sanitizeMotionDoc } from '../domain/motion/doc';
+import { base64ToBytes } from '../domain/bild/version';
 import type { MotionDoc } from '../domain/motion/types';
+import type { MotionVersion } from '../domain/motion/version';
 import { folderOf, type MotionProject } from '../domain/projects';
 
 export const MOTION_SAVE_DEBOUNCE_MS = 2000;
@@ -265,18 +267,26 @@ export const useMotion = create<MotionStore>()((set, get) => {
       const b = backend;
       if (!b || !dir || !doc) throw new Error('Es ist kein Motion-Projekt offen.');
       const token = openToken;
-      let version: MotionDoc;
+      let version: MotionVersion;
       try {
         version = await b.restoreMotionVersion(dir, name);
       } catch {
         throw new Error('Diese Version ließ sich nicht lesen. Es wurde nichts verändert.');
       }
+      // Bilder der Version in den Projektordner zurückschreiben (gleiche Dateinamen, gleicher Inhalt); fehlt eins dort, ist es wieder da.
+      let imageBytes: [string, Uint8Array][];
+      try {
+        imageBytes = Object.entries(version.images).map(([file, b64]) => [file, base64ToBytes(b64)]);
+      } catch {
+        throw new Error('Diese Version ist beschädigt. Es wurde nichts verändert.');
+      }
       if (!(await get().saveVersion(backupName))) throw new Error('Der aktuelle Stand ließ sich nicht sichern. Es wurde nichts verändert.');
       if (token !== openToken || get().dir !== dir) throw new Error('Das Projekt wurde inzwischen gewechselt. Es wurde nichts verändert.');
+      for (const [file, bytes] of imageBytes) await b.writeFile(dir, file, bytes).catch(() => undefined);
       past = [];
       future = [];
       gesture = null;
-      set({ doc: version });
+      set({ doc: version.doc });
       changed();
       await flush();
     },
