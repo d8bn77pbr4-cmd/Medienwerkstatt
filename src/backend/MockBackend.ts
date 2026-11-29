@@ -323,6 +323,10 @@ export class MockBackend implements Backend {
       return null;
     }
   }
+  /** Nur Tests: Pfade geschriebener Dateien, die auf `suffix` enden. */
+  filesEndingWith(suffix: string): string[] {
+    return [...this.files.keys()].filter((p) => p.endsWith(suffix));
+  }
   /** Nur Tests: Versionen des App-Zustands (neueste zuerst). */
   listStateVersions(): VersionInfo[] {
     return versionList(this.stateVersions);

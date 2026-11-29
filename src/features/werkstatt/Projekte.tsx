@@ -128,8 +128,10 @@ function NewProjectSheet({ initialApp, onClose, onCreated }: { initialApp: Proje
           <legend>Programm</legend>
           {(['schnitt', 'bild'] as const).map((a) => (
             <label key={a} className={`proj-app-choice${app === a ? ' is-checked' : ''}`}>
-              <input type="radio" name="neu-app" value={a} checked={app === a} aria-describedby={`neu-app-${a}`} onChange={() => setApp(a)} />
-              <span className="proj-app-name">{APP_LABELS[a]}</span>
+              <input type="radio" name="neu-app" value={a} checked={app === a} aria-labelledby={`neu-app-${a}-name`} aria-describedby={`neu-app-${a}`} onChange={() => setApp(a)} />
+              <span id={`neu-app-${a}-name`} className="proj-app-name">
+                {APP_LABELS[a]}
+              </span>
               <span id={`neu-app-${a}`} className="proj-app-hint">
                 {APP_HINTS[a]}
               </span>

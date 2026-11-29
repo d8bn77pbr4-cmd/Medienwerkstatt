@@ -34,3 +34,16 @@
   font-size: var(--fs-body);
   background-color: #1c1c1e;
 }
+
+/* App-Leiste der Werkstatt (Kopfleiste): Segmentsteuerung; Wechsel nie animiert */
+.appbar { display: inline-flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--surface-2); }
+.appbar-item {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 12px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--ink-2); font: inherit; font-size: 12px; cursor: pointer;
+}
+.appbar-item:hover { color: var(--ink); }
+.appbar-item[aria-pressed='true'] { background: #636366; color: var(--ink); font-weight: 600; }
+.appbar-item.is-soon { cursor: default; color: var(--ink-2); }
+.appbar-soon {
+  padding: 0 5px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); font-size: 12px; line-height: 14px; color: var(--ink-2);
+}

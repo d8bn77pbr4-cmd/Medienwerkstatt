@@ -67,8 +67,13 @@ export function nextLayerName(doc: BildDoc, base = 'Ebene'): string {
     const m = re.exec(l.name);
     if (m) n = Math.max(n, Number(m[1]) + 1);
   }
-  if (n === 1 && doc.layers.length > 0) n = doc.layers.length + 1;
   return `${base} ${n}`;
+}
+
+/** Name einer Textebene wie in Photoshop: ihre erste Zeile (gekürzt). */
+export function textLayerName(text: string): string {
+  const first = text.split('\n').map((l) => l.trim()).find((l) => l !== '') ?? '';
+  return first.length > 40 ? `${first.slice(0, 39)}…` : first || 'Text';
 }
 
 /** „Ebene 1 Kopie“, „Ebene 1 Kopie 2“ … */

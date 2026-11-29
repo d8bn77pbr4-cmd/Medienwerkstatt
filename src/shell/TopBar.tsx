@@ -3,6 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { countdown } from '../features/auftraege/format';
 import { accountSummary, activeAssignment, useApp } from '../state/appStore';
 import { useNow } from '../state/useNow';
+import { AppBar } from './AppBar';
 import { areaForPath } from './areas';
 
 /** Kopfleiste: links Bereich, rechts aktiver Auftrag mit Countdown und Punktekonto. */
@@ -17,6 +18,7 @@ export function TopBar() {
     <header className="topbar">
       <div className="topbar-left">
         <span className="topbar-title">{area.label}</span>
+        {area.id === 'werkstatt' && <AppBar />}
       </div>
       <div className="topbar-right">
         {active && cd ? (

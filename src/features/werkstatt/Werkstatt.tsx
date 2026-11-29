@@ -1,8 +1,10 @@
 import { useEffect, useMemo, type ReactNode } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useApp } from '../../state/appStore';
-import { openTarget } from '../../state/openProject';
-import { targetKey, useProject, type OpenTarget } from '../../state/projectStore';
+import { useBild } from '../../state/bildStore';
+import { isBildTarget, openTarget } from '../../state/openProject';
+import { targetKey, useProject, type OpenTarget, type ProjectStatus } from '../../state/projectStore';
+import { BildWorkspace } from '../bild/BildWorkspace';
 import { chooseTarget, type WerkstattNav } from './chooseTarget';
 import { Workspace } from './Workspace';
 import './workspace.css';
@@ -25,11 +27,21 @@ export function Werkstatt() {
   const wantedProject = nav?.projectId;
   const state = useApp((s) => s.state);
   const ready = useApp((s) => s.ready);
-  const status = useProject((s) => s.status);
-  const loadError = useProject((s) => s.loadError);
-  const opened = useProject((s) => s.target);
+  const schnittStatus = useProject((s) => s.status);
+  const schnittError = useProject((s) => s.loadError);
+  const schnittTarget = useProject((s) => s.target);
+  const schnittSwitch = useProject((s) => s.switchError);
+  const bildStatus = useBild((s) => s.status);
+  const bildError = useBild((s) => s.loadError);
+  const bildProject = useBild((s) => s.project);
+  const bildSwitch = useBild((s) => s.switchError);
+  // Offen ist höchstens ein Projekt: im Bildprogramm oder im Schnitt (`openTarget` schließt das andere).
+  const bildOpen = useMemo<OpenTarget | null>(() => (bildProject ? { kind: 'free', project: bildProject } : null), [bildProject]);
+  const opened = bildOpen ?? schnittTarget;
+  const status: ProjectStatus = bildOpen ? bildStatus : schnittStatus;
+  const loadError = bildOpen ? bildError : schnittError;
   const openedKey = opened ? targetKey(opened) : null;
-  const switchError = useProject((s) => s.switchError);
+  const switchError = bildSwitch ?? schnittSwitch;
 
   const target = useMemo<OpenTarget | null>(
     () => (state ? chooseTarget(state, { assignmentId: wantedAssignment, projectId: wantedProject }, { target: opened, status }) : null),
@@ -43,7 +55,13 @@ export function Werkstatt() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
   // Verlassen der Werkstatt: offenen Stand sofort sichern.
-  useEffect(() => () => void useProject.getState().flush(), []);
+  useEffect(
+    () => () => {
+      void useProject.getState().flush();
+      void useBild.getState().flush();
+    },
+    [],
+  );
 
   if (!ready || !state) return <Empty title="Werkstatt" text="Wird geladen …" />;
   if (!target) return <Navigate to="/projekte" replace />;
@@ -95,6 +113,7 @@ export function Werkstatt() {
       </Empty>
     );
   }
+  if (isBildTarget(target) && target.kind === 'free' && target.project.app === 'bild') return <BildWorkspace project={target.project} />;
   return <Workspace target={target} heading={heading} />;
 }
 

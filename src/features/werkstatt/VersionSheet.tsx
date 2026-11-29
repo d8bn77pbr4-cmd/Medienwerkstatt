@@ -22,7 +22,24 @@ type Load = { state: 'loading' } | { state: 'error' } | { state: 'ready'; versio
  * „Ältere Version …“: Liste der Sicherungsversionen des offenen Projekts (neueste zuerst). „Wiederherstellen“ fragt nach,
  * sichert den aktuellen Stand vorher selbst als Version und lädt dann die gewählte; der Verlauf (Rückgängig) beginnt neu.
  */
-export function VersionSheet({ minutes, onClose }: { minutes: number; onClose(): void }) {
+type VersionSource = {
+  list(): Promise<VersionInfo[]>;
+  restore(name: string, backupName: string): Promise<void>;
+  /** Nach dem Wiederherstellen (Hinweis, Auswahl zurücksetzen). */
+  restored(message: string): void;
+};
+
+/** Versionen des offenen Schnitt-Projekts (Voreinstellung). */
+const SCHNITT_SOURCE: VersionSource = {
+  list: () => useProject.getState().listVersions(),
+  restore: (name, backup) => useProject.getState().restoreVersion(name, backup),
+  restored: (message) => {
+    useWerkstatt.getState().clearSelection();
+    useWerkstatt.getState().showNotice(message);
+  },
+};
+
+export function VersionSheet({ minutes, onClose, source = SCHNITT_SOURCE }: { minutes: number; onClose(): void; source?: VersionSource }) {
   const [load, setLoad] = useState<Load>({ state: 'loading' });
   const [pending, setPending] = useState<VersionInfo | null>(null);
   const [busy, setBusy] = useState(false);
@@ -34,12 +51,13 @@ export function VersionSheet({ minutes, onClose }: { minutes: number; onClose():
 
   useEffect(() => {
     alive.current = true;
-    useProject
-      .getState()
-      .listVersions()
+    source
+      .list()
       .then((versions) => alive.current && setLoad({ state: 'ready', versions }))
       .catch(() => alive.current && setLoad({ state: 'error' }));
     return () => void (alive.current = false);
+    // nur beim Öffnen des Blatts lesen
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Der Fokus folgt dem Wechsel zwischen Liste und Rückfrage (der gedrückte Knopf verschwindet sonst mit dem Fokus).
@@ -52,10 +70,9 @@ export function VersionSheet({ minutes, onClose }: { minutes: number; onClose():
     setBusy(true);
     setError(null);
     try {
-      await useProject.getState().restoreVersion(v.name, versionName());
+      await source.restore(v.name, versionName());
       if (!alive.current) return;
-      useWerkstatt.getState().clearSelection();
-      useWerkstatt.getState().showNotice(`Version vom ${formatSavedAt(v.savedAt)} geladen. Der Stand davor ist als Version gesichert.`);
+      source.restored(`Version vom ${formatSavedAt(v.savedAt)} geladen. Der Stand davor ist als Version gesichert.`);
       onClose();
     } catch (e) {
       if (!alive.current) return;
