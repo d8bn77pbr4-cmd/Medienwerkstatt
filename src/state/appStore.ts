@@ -9,6 +9,7 @@ import { canCorrect, type CorrectionRefusal } from '../domain/chef/correction';
 import type { Evaluation } from '../domain/chef/types';
 import type { Project } from '../domain/timeline/types';
 import type { ResearchDoc } from '../domain/chef/research';
+import { newResearchDoc, normalizeResearchDocs, RESEARCH_TITLE_MAX, type ResearchDocEntry, type ResearchDocTemplate } from '../domain/researchDocs';
 import { loadRules } from '../domain/chef/rules';
 import type { Clock } from '../domain/time';
 import { checkProjectName, freeProjectsOf, isBildProject, newBildProject, newFreeProject, type BildProject, type OpenedRef, type ProjectFormat, type SchnittProject } from '../domain/projects';
@@ -56,6 +57,16 @@ export interface AppStore {
   /** Die Dreh-Animation eines automatisch ausgegebenen Auftrags wurde gezeigt (auch ältere ungezeigte gelten dann als gesehen). */
   markRevealed(assignmentId: string): void;
   saveResearch(assignmentId: string, deliverableId: string, doc: ResearchDoc): void;
+  /** Recherche-Hub: neue freie Recherche (sichert sofort). */
+  createResearchDoc(templateId: ResearchDocTemplate): ResearchDocEntry | null;
+  /** Titel, Felder, Quellen oder Notizen ändern (gedrosselt gesichert wie die Entwürfe der Aufträge). */
+  updateResearchDoc(id: string, patch: Partial<Pick<ResearchDocEntry, 'title' | 'fields' | 'sources' | 'notes'>>): void;
+  /** Kopie mit „ (Kopie)“ im Titel, gleiche Verknüpfungen (sichert sofort). */
+  duplicateResearchDoc(id: string): ResearchDocEntry | null;
+  deleteResearchDoc(id: string): void;
+  /** Verknüpfung Recherche ↔ Projekt (Projekt-ID eines freien Projekts oder Auftrags-ID); beide Richtungen lesen daraus. */
+  linkResearchDoc(id: string, projectId: string): void;
+  unlinkResearchDoc(id: string, projectId: string): void;
   /** Abgabe prüfen, messen und bewerten (Spec §9.1); nur für offene Aufträge. */
   submit(assignmentId: string, selfChecks: SelfChecks, onProgress?: (message: string) => void, gemini?: GeminiChoice): Promise<Evaluation>;
   /**
@@ -132,6 +143,7 @@ function normalize(s: AppState, now: number): AppState {
     checklist: s.checklist ?? {},
     research: s.research ?? {},
     projects: freeProjectsOf(s.projects),
+    researchDocs: normalizeResearchDocs(s.researchDocs),
     settings: {
       theme: s.settings?.theme ?? 'auto',
       autosaveMinutes: AUTOSAVE_CHOICES.find((n) => n === s.settings?.autosaveMinutes) ?? DEFAULT_AUTOSAVE_MINUTES,
@@ -354,6 +366,65 @@ export const useApp = create<AppStore>()((set, get) => {
 
     saveResearch(assignmentId, deliverableId, doc) {
       commit((s) => ({ ...s, research: { ...s.research, [researchKey(assignmentId, deliverableId)]: doc } }));
+    },
+
+    createResearchDoc(templateId) {
+      const clock = get().clock;
+      if (!get().state || !clock) return null;
+      const doc = newResearchDoc(templateId, clock.now());
+      commit((cur) => ({ ...cur, researchDocs: [...(cur.researchDocs ?? []), doc] }));
+      void flush();
+      return doc;
+    },
+
+    updateResearchDoc(id, patch) {
+      const now = get().clock?.now() ?? Date.now();
+      const clean = patch.title === undefined ? patch : { ...patch, title: patch.title.slice(0, RESEARCH_TITLE_MAX) };
+      commit((cur) => {
+        if (!(cur.researchDocs ?? []).some((d) => d.id === id)) return cur;
+        return { ...cur, researchDocs: (cur.researchDocs ?? []).map((d) => (d.id === id ? { ...d, ...clean, updatedAt: now } : d)) };
+      });
+    },
+
+    duplicateResearchDoc(id) {
+      const src = get().state?.researchDocs?.find((d) => d.id === id);
+      const clock = get().clock;
+      if (!src || !clock) return null;
+      const now = clock.now();
+      const copy: ResearchDocEntry = {
+        ...newResearchDoc(src.templateId, now),
+        title: `${src.title} (Kopie)`.slice(0, RESEARCH_TITLE_MAX),
+        fields: { ...src.fields },
+        sources: [...src.sources],
+        notes: src.notes,
+        linkedProjectIds: [...src.linkedProjectIds],
+      };
+      commit((cur) => ({ ...cur, researchDocs: [...(cur.researchDocs ?? []), copy] }));
+      void flush();
+      return copy;
+    },
+
+    deleteResearchDoc(id) {
+      commit((cur) => ((cur.researchDocs ?? []).some((d) => d.id === id) ? { ...cur, researchDocs: (cur.researchDocs ?? []).filter((d) => d.id !== id) } : cur));
+      void flush();
+    },
+
+    linkResearchDoc(id, projectId) {
+      const now = get().clock?.now() ?? Date.now();
+      commit((cur) => {
+        const d = (cur.researchDocs ?? []).find((x) => x.id === id);
+        if (!d || d.linkedProjectIds.includes(projectId)) return cur;
+        return { ...cur, researchDocs: (cur.researchDocs ?? []).map((x) => (x.id === id ? { ...x, linkedProjectIds: [...x.linkedProjectIds, projectId], updatedAt: now } : x)) };
+      });
+    },
+
+    unlinkResearchDoc(id, projectId) {
+      const now = get().clock?.now() ?? Date.now();
+      commit((cur) => {
+        const d = (cur.researchDocs ?? []).find((x) => x.id === id);
+        if (!d || !d.linkedProjectIds.includes(projectId)) return cur;
+        return { ...cur, researchDocs: (cur.researchDocs ?? []).map((x) => (x.id === id ? { ...x, linkedProjectIds: x.linkedProjectIds.filter((p) => p !== projectId), updatedAt: now } : x)) };
+      });
     },
 
     async prepareGemini(assignmentId) {

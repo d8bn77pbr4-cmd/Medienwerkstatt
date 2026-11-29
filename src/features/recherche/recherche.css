@@ -1,0 +1,43 @@
+/* Recherche-Hub: Inhaltsbereich im hellen/dunklen App-Thema wie Aufträge. Die Werkstatt-Schaltfläche (.rs-pop) folgt der dunklen Werkstatt. */
+.rs-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.rs-head .page-lead { margin-top: 8px; }
+.rs-search { margin: 24px 0 12px; max-width: 420px; }
+.rs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.rs-empty { margin-top: 24px; padding: 28px; border: 1px dashed var(--line-strong); border-radius: var(--radius); display: flex; flex-direction: column; gap: 8px; }
+.rs-empty h2 { font-size: var(--fs-title3); font-weight: 650; }
+.rs-badge {
+  display: inline-flex; padding: 0 8px; border-radius: var(--r-pill); border: 1px solid var(--line-strong);
+  font-size: var(--fs-caption); font-weight: 600; line-height: 20px; color: var(--ink-2); white-space: nowrap;
+}
+.rs-templates { border: 0; padding: 0; margin: 0; min-width: 0; }
+.rs-templates legend { font-size: var(--fs-sub); font-weight: 600; padding: 0; margin-bottom: 8px; }
+.rs-template { display: flex; align-items: center; gap: 10px; min-height: 32px; cursor: pointer; }
+.rs-template input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); flex: none; }
+.rs-source { margin-bottom: 8px; }
+.rs-source .source-row { margin-bottom: 4px; }
+.rs-source .source-row input { flex: 1; min-width: 0; }
+.rs-status { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-caption); color: var(--ink-2); }
+.rs-status svg { width: 14px; height: 14px; flex: none; }
+.rs-status.is-ok svg { color: var(--good); }
+.rs-status.is-notFound svg, .rs-status.is-unreachable svg { color: var(--sig-care); }
+.rs-source-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.rs-live { font-size: var(--fs-caption); margin: 8px 0 0; min-height: 0; }
+.rs-linked { margin-top: 24px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.rs-linked h2 { font-size: var(--fs-title3); font-weight: 650; }
+.rs-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.rs-chip { display: inline-flex; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--surface); }
+.rs-chip-name { max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* „Recherche“ in der Werkstatt-Kopfleiste */
+.rs-pop-root { position: relative; }
+.rs-pop {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 260px; padding: 6px;
+  background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: var(--r-sm); font-size: 13px;
+}
+.rs-pop ul { list-style: none; margin: 0; padding: 0; }
+.rs-pop a { display: flex; flex-direction: column; gap: 1px; padding: 6px 8px; border-radius: 6px; color: var(--ink); text-decoration: none; }
+.rs-pop a:hover, .rs-pop a:focus-visible { background: var(--surface-3); }
+.rs-pop-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rs-pop-meta { font-size: 12px; color: var(--ink-2); }
+.rs-pop-empty { margin: 0; padding: 6px 8px; color: var(--ink-2); }
+.rs-pop .rs-pop-all { flex-direction: row; margin-top: 4px; border-top: 1px solid var(--line); border-radius: 0 0 6px 6px; color: var(--accent); }

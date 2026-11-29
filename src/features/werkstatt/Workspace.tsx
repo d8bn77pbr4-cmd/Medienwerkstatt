@@ -28,6 +28,7 @@ import { PlaybackEngine, SourceEngine, sequenceEnd } from './playback';
 import { Scopes } from './Scopes';
 import { ShortcutOverlay } from './ShortcutOverlay';
 import { VersionSheet } from './VersionSheet';
+import { RechercheButton } from '../recherche/RechercheButton';
 import { Timeline } from './Timeline';
 import { useWerkstatt, type Tool } from './uiStore';
 import { useKeymap, type KeyHandlers } from './useKeymap';
@@ -287,6 +288,7 @@ export function Workspace({ target, heading }: { target: OpenTarget; heading: st
             {seq.width}×{seq.height} · {seq.fps} fps
           </span>
           <SaveStatus />
+          <RechercheButton projectId={target.kind === 'assignment' ? target.assignment.id : target.project.id} />
           <button type="button" className="btn btn-small" onClick={() => setVersionsOpen(true)}>
             <History aria-hidden="true" /> Ältere Version …
           </button>

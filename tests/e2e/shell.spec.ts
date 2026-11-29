@@ -1,12 +1,14 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 
-test('Seitenleiste wechselt Bereiche per Klick und ⌘1–3', async ({ page }) => {
+test('Seitenleiste wechselt Bereiche per Klick und ⌘1–4', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('navigation', { name: 'Bereiche' })).toBeVisible();
   await page.keyboard.press('Meta+2');
   await expect(page.getByRole('heading', { level: 1, name: 'Aufträge' })).toBeVisible();
   await page.keyboard.press('Meta+3');
+  await expect(page.getByRole('heading', { level: 1, name: 'Recherche' })).toBeVisible();
+  await page.keyboard.press('Meta+4');
   await expect(page.getByRole('heading', { level: 1, name: 'Chefbüro' })).toBeVisible();
   await page.getByRole('link', { name: 'Werkstatt' }).click();
   await expect(page.locator('.werkstatt')).toHaveCSS('background-color', 'rgb(28, 28, 30)');
@@ -44,7 +46,7 @@ test('Tastenkürzel setzen die Markierung sofort (kein Zwischenstand)', async ({
     const top = () => document.querySelector('.nav-marker')!.getBoundingClientRect().top;
     const from = top();
     const to = document.querySelector('[data-area="chefbuero"]')!.getBoundingClientRect().top;
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: '3', metaKey: true, bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '4', metaKey: true, bubbles: true }));
     const seen: number[] = [];
     for (let i = 0; i < 40; i++) {
       await new Promise((r) => requestAnimationFrame(r));
@@ -73,7 +75,7 @@ test('Bewegung reduzieren: Markierung überblendet in 150 ms statt zu gleiten', 
 for (const scheme of ['light', 'dark'] as const) {
   test(`keine axe-Verstöße in der Shell (${scheme})`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
-    for (const path of ['/', '/auftraege', '/chefbuero', '/einstellungen']) {
+    for (const path of ['/', '/auftraege', '/recherche', '/chefbuero', '/einstellungen']) {
       await page.goto(path);
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
       const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();

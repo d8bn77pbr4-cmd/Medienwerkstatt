@@ -29,6 +29,7 @@ export const AppStateSchema = z.looseObject({
   }),
   // Phase 1.1: optional, damit ältere Stände weiter laden (Standard: keine freien Projekte).
   projects: z.array(z.looseObject({ id: z.string(), name: z.string() })).optional(),
+  researchDocs: z.array(z.looseObject({ id: z.string() })).optional().catch(undefined),
   lastOpened: z.looseObject({ kind: z.enum(['free', 'assignment']), id: z.string() }).optional(),
 });
 

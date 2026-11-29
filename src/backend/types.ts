@@ -2,6 +2,7 @@ import type { Assignment } from '../domain/assignments/types';
 import type { ScheduleState } from '../domain/assignments/schedule';
 import type { Evaluation } from '../domain/chef/types';
 import type { ResearchDoc } from '../domain/chef/research';
+import type { ResearchDocEntry } from '../domain/researchDocs';
 import type { FreeProject, OpenedRef } from '../domain/projects';
 import type { ExportPresetId, ExportRecord, MediaItem, Project } from '../domain/timeline/types';
 
@@ -60,10 +61,12 @@ export type AppState = {
   research: Record<string, ResearchDoc>;
   /** Freie Projekte (ohne Auftrag). Fehlt in älteren Ständen (= keine). */
   projects?: FreeProject[];
+  /** Recherche-Hub: eigene Recherchen ohne Auftrag. Fehlt in älteren Ständen (= keine). */
+  researchDocs?: ResearchDocEntry[];
   /** Zuletzt in der Werkstatt geöffnetes Projekt; geht beim Start wieder auf. */
   lastOpened?: OpenedRef;
 };
-export type { Assignment, FreeProject, OpenedRef };
+export type { Assignment, FreeProject, OpenedRef, ResearchDocEntry };
 export type Segment = { start: number; end: number };
 export type Interval = { start: number; end: number };
 /** Luma 0–1, Prozentwerte 0–100, U/V −0,5…0,5. */

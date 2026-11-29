@@ -8,6 +8,7 @@ import type { Area } from './areas';
 const icons: Record<Area, ReactNode> = {
   werkstatt: <path d="M3 17l6-6 4 4 8-8M14 7h7v7" />,
   auftraege: <><rect x="5" y="3" width="14" height="18" rx="2" /><path d="M9 8h6M9 12h6M9 16h3" /></>,
+  recherche: <><circle cx="11" cy="11" r="6" /><path d="M16 16l5 5" /></>,
   chefbuero: <><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" /></>,
   einstellungen: <><circle cx="12" cy="12" r="3" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1" /></>,
 };

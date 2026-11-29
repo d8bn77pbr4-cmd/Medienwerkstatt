@@ -1,6 +1,6 @@
 import { Plus, X } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
-import { RESEARCH_TEMPLATES, wordCount, type ResearchDoc, type ResearchField } from '../../domain/chef/research';
+import { RESEARCH_TEMPLATES, wordCount, type ResearchDoc, type ResearchField, type ResearchTemplate } from '../../domain/chef/research';
 import { researchKey, useApp } from '../../state/appStore';
 import './auftraege.css';
 
@@ -16,6 +16,39 @@ function counterState(f: ResearchField, n: number): 'ok' | 'low' | 'high' {
 }
 
 const validUrl = (s: string) => /^https?:\/\/\S+$/.test(s.trim());
+
+/** Die Felder einer Vorlage mit Wortzähler (Auftrags-Recherche und Recherche-Hub). */
+export function ResearchFields({ template, fields, onChange }: { template: ResearchTemplate; fields: Record<string, string>; onChange(key: string, value: string): void }) {
+  return (
+    <>
+      {template.fields.map((f) => {
+        const value = fields[f.key] ?? '';
+        const n = wordCount(value);
+        const long = f.maxWords !== undefined && f.maxWords > 40;
+        const fid = `f-${f.key}`;
+        const h = hint(f);
+        return (
+          <div key={f.key} className="field">
+            <label htmlFor={fid}>
+              {f.label}
+              {f.required && <span className="req"> (Pflicht)</span>}
+            </label>
+            {long || (f.minWords ?? 0) > 10 ? (
+              <textarea id={fid} rows={long ? 5 : 3} value={value} onChange={(e) => onChange(f.key, e.target.value)} aria-describedby={`${fid}-n`} />
+            ) : (
+              <input id={fid} type="text" value={value} onChange={(e) => onChange(f.key, e.target.value)} aria-describedby={`${fid}-n`} />
+            )}
+            <span id={`${fid}-n`} className={`counter counter-${counterState(f, n)}`}>
+              <span>{n} {n === 1 ? 'Wort' : 'Wörter'}</span>
+              {h && <span> · {h}</span>}
+              {counterState(f, n) !== 'ok' && <span> · {counterState(f, n) === 'low' ? 'zu kurz' : 'zu lang'}</span>}
+            </span>
+          </div>
+        );
+      })}
+    </>
+  );
+}
 
 export function ResearchForm() {
   const { id = '', deliverableId = '' } = useParams();
@@ -66,31 +99,7 @@ export function ResearchForm() {
         <p className="page-lead">Änderungen werden automatisch gespeichert.</p>
 
         <form className="card research-form" onSubmit={(e) => e.preventDefault()} aria-label={`${template.label} ausfüllen`}>
-          {template.fields.map((f) => {
-            const value = doc.fields[f.key] ?? '';
-            const n = wordCount(value);
-            const long = f.maxWords !== undefined && f.maxWords > 40;
-            const fid = `f-${f.key}`;
-            const h = hint(f);
-            return (
-              <div key={f.key} className="field">
-                <label htmlFor={fid}>
-                  {f.label}
-                  {f.required && <span className="req"> (Pflicht)</span>}
-                </label>
-                {long || (f.minWords ?? 0) > 10 ? (
-                  <textarea id={fid} rows={long ? 5 : 3} value={value} onChange={(e) => setField(f.key, e.target.value)} aria-describedby={`${fid}-n`} />
-                ) : (
-                  <input id={fid} type="text" value={value} onChange={(e) => setField(f.key, e.target.value)} aria-describedby={`${fid}-n`} />
-                )}
-                <span id={`${fid}-n`} className={`counter counter-${counterState(f, n)}`}>
-                  <span>{n} {n === 1 ? 'Wort' : 'Wörter'}</span>
-                  {h && <span> · {h}</span>}
-                  {counterState(f, n) !== 'ok' && <span> · {counterState(f, n) === 'low' ? 'zu kurz' : 'zu lang'}</span>}
-                </span>
-              </div>
-            );
-          })}
+          <ResearchFields template={template} fields={doc.fields} onChange={setField} />
 
           <fieldset className="sources">
             <legend>Quellen</legend>

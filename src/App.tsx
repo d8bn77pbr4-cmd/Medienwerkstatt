@@ -4,6 +4,8 @@ import { ChefbueroView } from './features/chefbuero/ChefbueroView';
 import { AuftraegeView } from './features/auftraege/AuftraegeView';
 import { AuftragDetail } from './features/auftraege/AuftragDetail';
 import { ResearchForm } from './features/auftraege/ResearchForm';
+import { RechercheListe } from './features/recherche/RechercheListe';
+import { RechercheEditor } from './features/recherche/RechercheEditor';
 import { Einstellungen } from './features/einstellungen/Einstellungen';
 import { applyTheme } from './features/einstellungen/theme';
 import { useApp } from './state/appStore';
@@ -24,6 +26,7 @@ const DevWiedergabe = import.meta.env.DEV ? lazy(() => import('./features/werkst
 function AreaPage({ area }: { area: AreaInfo }) {
   if (area.id === 'werkstatt') return <Werkstatt />;
   if (area.id === 'auftraege') return <AuftraegeView lead={area.lead} />;
+  if (area.id === 'recherche') return <RechercheListe lead={area.lead} />;
   if (area.id === 'chefbuero') return <ChefbueroView lead={area.lead} />;
   if (area.id === 'einstellungen') return <Einstellungen label={area.label} lead={area.lead} />;
   return (
@@ -61,7 +64,9 @@ function Shell() {
           <Route path="/projekte" element={<Projekte />} />
           <Route path="/auftraege/:id" element={<AuftragDetail />} />
           <Route path="/auftraege/:id/recherche/:deliverableId" element={<ResearchForm />} />
-          <Route path="/chefbuero/:evaluationId" element={<ChefbueroView lead={AREAS[2].lead} />} />
+          <Route path="/recherche/auftrag/:assignmentId/:deliverableId" element={<RechercheEditor />} />
+          <Route path="/recherche/:id" element={<RechercheEditor />} />
+          <Route path="/chefbuero/:evaluationId" element={<ChefbueroView lead={AREAS.find((a) => a.id === 'chefbuero')!.lead} />} />
           {DevWiedergabe && (
             <Route
               path="/_dev/wiedergabe"

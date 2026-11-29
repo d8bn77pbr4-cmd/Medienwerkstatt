@@ -46,8 +46,8 @@ describe('Bild: Tastenkürzel nach Photoshop', () => {
     expect(matchBildKey(key('Backspace', { altKey: true }))?.command).toBe('edit.fillFg');
     expect(matchBildKey(key('Backspace'))?.command).toBe('edit.clear');
   });
-  it('keine Überschneidung mit den globalen Kürzeln ⌘1/⌘2/⌘3 und ⌘S', () => {
-    for (const k of ['1', '2', '3', 's']) expect(matchBildKey(key(k, { metaKey: true })), k).toBeNull();
+  it('keine Überschneidung mit den globalen Kürzeln ⌘1–⌘4 und ⌘S', () => {
+    for (const k of ['1', '2', '3', '4', 's']) expect(matchBildKey(key(k, { metaKey: true })), k).toBeNull();
   });
   it('Teil E: Zauberstab, Kopierstempel, ⌘T, ⇧⌘I, ⇧F6, ⌘L, ⌘M, ⌘U wie Photoshop; ⌘M ist hier Gradationskurven', () => {
     expect(matchBildKey(key('w'))?.command).toBe('tool.wand');

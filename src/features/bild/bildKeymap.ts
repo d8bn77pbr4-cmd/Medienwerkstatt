@@ -3,7 +3,7 @@ import { isTypingTarget, ownsKey, type KeyLike } from '../werkstatt/keymap';
 
 /**
  * Tastenkürzel des Bildprogramms nach Photoshop (macOS). Eigene Liste: Der Schnitt-Keymap ist im Bildprogramm nicht aktiv und
- * umgekehrt. Global bleiben nur ⌘1/⌘2/⌘3 (Bereiche) und ⌘S (Sichern). Darum heißt „100 %“ hier ⌥⌘0 (wie Photoshop bis CC 2018;
+ * umgekehrt. Global bleiben nur ⌘1–⌘4 (Bereiche) und ⌘S (Sichern). Darum heißt „100 %“ hier ⌥⌘0 (wie Photoshop bis CC 2018;
  * ⌘1 wechselt den Bereich).
  */
 export const BILD_COMMANDS = [

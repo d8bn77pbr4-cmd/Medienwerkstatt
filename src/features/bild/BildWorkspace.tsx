@@ -9,6 +9,7 @@ import { useApp } from '../../state/appStore';
 import { useBild } from '../../state/bildStore';
 import { isTypingTarget } from '../werkstatt/keymap';
 import { VersionSheet } from '../werkstatt/VersionSheet';
+import { RechercheButton } from '../recherche/RechercheButton';
 import * as act from './actions';
 import { AdjustDialog, SelectionDialog } from './BildDialogs';
 import { BildExportSheet } from './BildExportSheet';
@@ -279,6 +280,7 @@ export function BildWorkspace({ project }: { project: BildProject }) {
           <button type="button" className="btn btn-small" title={bildTooltip('export.as')} onClick={() => ui().setExportOpen(true)}>
             <Download aria-hidden="true" /> Exportieren als …
           </button>
+          <RechercheButton projectId={project.id} />
           <button type="button" className="btn btn-small" onClick={() => ui().setVersionsOpen(true)}>
             <History aria-hidden="true" /> Ältere Version …
           </button>

@@ -38,7 +38,7 @@ export function BildShortcuts({ onClose }: { onClose(): void }) {
       </div>
       <p className="keys-hint">
         Kürzel wirken nicht, solange ein Eingabefeld Fokus hat. Leertaste halten: Hand. Text: ⌘↩ oder ↩ im Ziffernblock übernimmt, Esc bricht ab.
-        ⌘S sichert sofort und legt eine Version an; ⌘1/⌘2/⌘3 wechseln die Bereiche (darum heißt „100 %“ hier ⌥⌘0).
+        ⌘S sichert sofort und legt eine Version an; ⌘1–⌘4 wechseln die Bereiche (darum heißt „100 %“ hier ⌥⌘0).
         Wie in Photoshop gehört ⌘M hier den Gradationskurven; „Fenster minimieren“ per Menü bleibt möglich. ⌘L, ⌘M und ⌘U rechnen direkt auf der
         Pixelebene (mit Rückgängig); als Einstellungsebene legst du sie über „Bild › Korrekturen“ an.
         Auswahlwerkzeuge: ⇧ vor dem Ziehen fügt hinzu, ⌥ zieht ab, ⇧⌥ bildet die Schnittmenge.
