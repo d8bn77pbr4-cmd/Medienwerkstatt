@@ -6,6 +6,7 @@ import { DEFAULT_AUTOSAVE_MINUTES } from '../../backend/types';
 import { newSequence } from '../../domain/timeline/sequence';
 import { COLOR_ANIM_PARAMS, hasColorAnimation } from '../../domain/timeline/keyframes';
 import type { Clip, MediaItem, Sequence } from '../../domain/timeline/types';
+import { isBildProject } from '../../domain/projects';
 import { useApp } from '../../state/appStore';
 import { FREE_DELIVERABLE_ID, exportStale, latestExport } from '../../state/submission';
 import { targetKey, useProject, type OpenTarget } from '../../state/projectStore';
@@ -376,7 +377,7 @@ export function Workspace({ target, heading }: { target: OpenTarget; heading: st
       {versionsOpen && <VersionSheet minutes={autosaveMinutes} onClose={() => setVersionsOpen(false)} />}
       {shortcutsOpen && <ShortcutOverlay onClose={() => useWerkstatt.getState().setShortcutsOpen(false)} />}
       {mediaInfoId && <MediaInfoSheet mediaId={mediaInfoId} onClose={closeMediaInfo} />}
-      {exportOpen && target.kind === 'free' && <FreeExportSheet freeProject={target.project} onClose={() => useWerkstatt.getState().setExportOpen(false)} />}
+      {exportOpen && target.kind === 'free' && !isBildProject(target.project) && <FreeExportSheet freeProject={target.project} onClose={() => useWerkstatt.getState().setExportOpen(false)} />}
       {practiceOpen && target.kind === 'free' && <PracticeSheet freeProject={target.project} onClose={() => useWerkstatt.getState().setPracticeOpen(false)} />}
       {exportOpen && assignment && (
         <ExportSheet

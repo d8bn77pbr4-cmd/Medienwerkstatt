@@ -1,23 +1,40 @@
 import { freeProjectFolder } from './assignments/naming';
+import { bildSetupOf } from './bild/templates';
+import type { BildSetup } from './bild/types';
 import { uuid } from './uuid';
 
 /** Bildformat eines freien Projekts (= Format der ersten Sequenz). */
 export type ProjectFormat = { width: number; height: number; fps: number };
 
-/** Eigenes Projekt ohne Auftrag (Spec Phase 1.1 §1). */
-export type FreeProject = {
+/** Programme der Werkstatt (App-Leiste). Motion und Ton kommen später („Bald“). */
+export type AppId = 'schnitt' | 'bild' | 'motion' | 'ton';
+/** Programme, in denen sich heute Projekte anlegen lassen. */
+export type ProjectApp = 'schnitt' | 'bild';
+
+export const APP_LABELS: Record<AppId, string> = { schnitt: 'Schnitt', bild: 'Bild', motion: 'Motion', ton: 'Ton' };
+
+type FreeProjectBase = {
   /** `p-<uuid>` */
   id: string;
   name: string;
   createdAt: number;
   openedAt: number;
-  format: ProjectFormat;
   /**
    * Ordner unter dem Projekt-Stamm, beim Anlegen festgelegt: Umbenennen ändert nur den Anzeigenamen.
    * Fehlt er (ältere Einträge), gilt `freeProjectFolder(p)`.
    */
   folder?: string;
 };
+
+/** Eigenes Schnitt-Projekt ohne Auftrag (Spec Phase 1.1 §1). `app` fehlt in älteren Ständen und heißt dann „schnitt“. */
+export type SchnittProject = FreeProjectBase & { app?: 'schnitt'; format: ProjectFormat };
+/** Eigenes Bild-Projekt (Phase 2, Teil D): Größe, Auflösung und Hintergrund beim Anlegen; das Dokument liegt in `bild.json`. */
+export type BildProject = FreeProjectBase & { app: 'bild'; bild: BildSetup };
+export type FreeProject = SchnittProject | BildProject;
+
+/** Programm eines freien Projekts (ohne Angabe: Schnitt). Auftragsprojekte sind immer Schnitt. */
+export const appOf = (p: FreeProject): ProjectApp => (p.app === 'bild' ? 'bild' : 'schnitt');
+export const isBildProject = (p: FreeProject): p is BildProject => p.app === 'bild';
 
 /** Zuletzt geöffnetes Projekt (Start der Werkstatt). */
 export type OpenedRef = { kind: 'free' | 'assignment'; id: string };
@@ -49,8 +66,13 @@ export function checkProjectName(raw: string): { ok: true; name: string } | { ok
   return { ok: true, name };
 }
 
-export function newFreeProject(name: string, format: ProjectFormat, now: number, id = `p-${uuid()}`): FreeProject {
+export function newFreeProject(name: string, format: ProjectFormat, now: number, id = `p-${uuid()}`): SchnittProject {
   const base = { id, name, createdAt: now, openedAt: now, format: { ...format } };
+  return { ...base, folder: freeProjectFolder(base) };
+}
+
+export function newBildProject(name: string, setup: BildSetup, now: number, id = `p-${uuid()}`): BildProject {
+  const base = { id, name, createdAt: now, openedAt: now, app: 'bild' as const, bild: { ...setup } };
   return { ...base, folder: freeProjectFolder(base) };
 }
 
@@ -58,17 +80,27 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 
 /**
  * Gespeicherte Liste bereinigen: fehlt sie (ältere Stände), gibt es keine freien Projekte; Einträge ohne
- * ID, Namen oder gültiges Format fallen weg, fehlende Zeiten werden aufgefüllt.
+ * ID, Namen oder gültiges Format (Schnitt) bzw. gültige Bildgröße (Bild) fallen weg, fehlende Zeiten werden aufgefüllt.
+ * Ohne `app` ist es ein Schnitt-Projekt (Stand vor Phase 2); Programme, die es hier noch nicht gibt, fallen weg.
  */
 export function freeProjectsOf(raw: unknown): FreeProject[] {
   if (!Array.isArray(raw)) return [];
   const out: FreeProject[] = [];
-  for (const x of raw as Partial<FreeProject>[]) {
+  for (const item of raw as unknown[]) {
+    const x = item as (Omit<Partial<SchnittProject>, 'app'> & { app?: unknown; bild?: unknown }) | null;
     if (!x || typeof x.id !== 'string' || x.id === '' || typeof x.name !== 'string') continue;
+    const createdAt = typeof x.createdAt === 'number' ? x.createdAt : 0;
+    const times = { id: x.id, name: x.name, createdAt, openedAt: typeof x.openedAt === 'number' ? x.openedAt : createdAt };
+    if (x.app === 'bild') {
+      const bild = bildSetupOf(x.bild);
+      if (!bild) continue;
+      out.push({ ...(x as object), ...times, app: 'bild', bild } as BildProject);
+      continue;
+    }
+    if (x.app !== undefined && x.app !== 'schnitt') continue;
     const f = x.format;
     if (!f || !isNum(f.width) || !isNum(f.height) || !isNum(f.fps)) continue;
-    const createdAt = typeof x.createdAt === 'number' ? x.createdAt : 0;
-    out.push({ ...x, id: x.id, name: x.name, createdAt, openedAt: typeof x.openedAt === 'number' ? x.openedAt : createdAt, format: f } as FreeProject);
+    out.push({ ...x, ...times, format: f } as SchnittProject);
   }
   return out;
 }

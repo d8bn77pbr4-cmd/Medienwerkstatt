@@ -37,3 +37,38 @@
 .proj-format { display: flex; align-items: center; gap: 8px; height: 28px; font-size: 13px; cursor: pointer; font-variant-numeric: tabular-nums; }
 .proj-format input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .proj-hint { font-size: 12px; }
+
+/* Programm-Marke (Text mit Rahmen, nie nur Farbe) und Filter */
+.proj-app {
+  display: inline-flex; padding: 0 8px; border-radius: var(--r-pill); border: 1px solid currentColor;
+  font-size: 12px; font-weight: 600; line-height: 18px;
+}
+.proj-app.is-schnitt { color: var(--sig-info); }
+.proj-app.is-bild { color: var(--sig-date); }
+.proj-list-bar { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; margin: 28px 0 8px; }
+.proj-list-bar .proj-list-h { margin: 0; }
+.proj-filter { display: inline-flex; gap: 2px; padding: 2px; border-radius: 7px; background: var(--surface-2); }
+.proj-filter button {
+  height: 24px; padding: 0 12px; border: 0; border-radius: 5px; background: transparent; color: var(--ink-2);
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+.proj-filter button[aria-pressed='true'] { background: #636366; color: var(--ink); font-weight: 600; }
+.proj-empty-filter { margin-top: 0; }
+
+/* „Neues Projekt“: Programm zuerst, dann die Einstellungen des Programms */
+.proj-apps { border: 0; padding: 0; margin: 0 0 14px; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.proj-apps legend { font-size: 12px; font-weight: 600; color: var(--ink-2); padding: 0; margin-bottom: 6px; }
+.proj-app-choice {
+  position: relative; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px 10px 34px; cursor: pointer;
+  border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-2);
+}
+.proj-app-choice.is-checked { border-color: var(--accent); }
+.proj-app-choice input { position: absolute; left: 12px; top: 12px; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.proj-app-name { font-size: 13px; font-weight: 650; }
+.proj-app-hint { font-size: 12px; color: var(--ink-2); line-height: 1.35; }
+.proj-size { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+.proj-bg { margin-top: 10px; }
+.proj-swatch { width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line-strong); flex: none; }
+.proj-swatch.is-white { background: #ffffff; }
+.proj-swatch.is-black { background: #000000; }
+.proj-swatch.is-transparent { background: repeating-conic-gradient(#8e8e93 0% 25%, #d1d1d6 0% 50%) 50% / 8px 8px; }

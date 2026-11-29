@@ -18,6 +18,13 @@ use tauri_plugin_dialog::DialogExt;
 
 const BACKUPS: usize = 10;
 const PROJECT_FILE: &str = "projekt.mwp";
+/// Dokument eines Bild-Projekts (Ebenen, Größe, Hintergrund); Pixelebenen liegen als `Ebenen/<id>.png` daneben.
+const BILD_FILE: &str = "bild.json";
+const BILD_LAYER_DIR: &str = "Ebenen";
+/// Größte Seitenlänge eines Bild-Dokuments in Pixeln (wie `BILD_MAX_SIDE` in TypeScript).
+const BILD_MAX_SIDE: u64 = 8000;
+/// Größte Bilddatei, die `read_image_file` liefert.
+const MAX_IMAGE_BYTES: u64 = 256 * 1024 * 1024;
 
 // ---------- Hilfen ----------
 
@@ -279,6 +286,177 @@ pub async fn save_state_version(app: AppHandle, name: String) -> CmdResult<()> {
             return Err(CmdError::new("parse", "Zustandsdatei ist nicht gültig"));
         }
         versions::save_version(&state, &target, &name, versions::KEEP_VERSIONS)
+    })
+    .await
+}
+
+// ---------- Bild-Projekte ----------
+
+fn valid_bild_layer(l: &Value) -> bool {
+    l.get("id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| id.len() <= 64 && paths::validate_id(id).is_ok())
+        && l.get("kind")
+            .and_then(Value::as_str)
+            .is_some_and(|k| matches!(k, "pixel" | "text" | "shape"))
+}
+
+/// Form eines Bild-Dokuments: Version 1, Größe in ganzen Pixeln (1–8000), `ppi`, Hintergrund, Ebenen mit einfacher ID
+/// (sie wird Dateiname) und bekannter Art, aktive Ebene als Text oder `null`.
+fn valid_bild_value(v: &Value) -> bool {
+    let side = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_u64)
+            .is_some_and(|n| (1..=BILD_MAX_SIDE).contains(&n))
+    };
+    v.get("version") == Some(&json!(1))
+        && side("width")
+        && side("height")
+        && json_has(v, "ppi", Value::is_number)
+        && v.get("background")
+            .and_then(Value::as_str)
+            .is_some_and(|b| matches!(b, "white" | "black" | "transparent"))
+        && v.get("layers")
+            .and_then(Value::as_array)
+            .is_some_and(|ls| ls.iter().all(valid_bild_layer))
+        && v.get("activeLayerId")
+            .is_some_and(|a| a.is_null() || a.is_string())
+}
+
+fn valid_bild_shape(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(bytes).is_ok_and(|v| valid_bild_value(&v))
+}
+
+#[tauri::command]
+pub async fn load_bild(app: AppHandle, dir: String) -> CmdResult<Loaded> {
+    let path = project_dir_checked(&app, &dir)?.join(BILD_FILE);
+    blocking(move || load_json(&path, valid_bild_shape)).await
+}
+
+/// Sichert `bild.json` atomar (mit Sicherungskopien wie `projekt.mwp`); ein ungültiges Dokument wird abgelehnt.
+#[tauri::command]
+pub async fn save_bild(app: AppHandle, dir: String, doc: Value) -> CmdResult<()> {
+    if !valid_bild_value(&doc) {
+        return Err(CmdError::new("parse", "Das Bilddokument ist nicht gültig"));
+    }
+    let path = project_dir_checked(&app, &dir)?.join(BILD_FILE);
+    blocking(move || save_json(&path, &doc)).await
+}
+
+/// Inhalt einer Bild-Version: `{ "bildVersion": 1, "doc": …, "layers": { "<id>": "<Base64-PNG>" } }` aus `bild.json` und den
+/// PNGs aller Pixelebenen (fehlt eine, bleibt sie leer). So ist jede Version für sich vollständig.
+pub fn build_bild_version(dir: &Path) -> CmdResult<Vec<u8>> {
+    let doc: Value = serde_json::from_slice(&fs::read(dir.join(BILD_FILE))?)
+        .map_err(|e| CmdError::new("parse", e.to_string()))?;
+    if !valid_bild_value(&doc) {
+        return Err(CmdError::new("parse", "Das Bilddokument ist nicht gültig"));
+    }
+    let mut layers = serde_json::Map::new();
+    for l in doc["layers"].as_array().into_iter().flatten() {
+        if l.get("kind").and_then(Value::as_str) != Some("pixel") {
+            continue;
+        }
+        let Some(id) = l.get("id").and_then(Value::as_str) else {
+            continue;
+        };
+        match fs::read(dir.join(BILD_LAYER_DIR).join(format!("{id}.png"))) {
+            Ok(bytes) => {
+                layers.insert(
+                    id.to_string(),
+                    Value::String(base64::engine::general_purpose::STANDARD.encode(bytes)),
+                );
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    serde_json::to_vec(&json!({ "bildVersion": 1, "doc": doc, "layers": layers }))
+        .map_err(|e| CmdError::new("parse", e.to_string()))
+}
+
+fn valid_bild_version(v: &Value) -> bool {
+    v.get("bildVersion") == Some(&json!(1))
+        && v.get("doc").is_some_and(valid_bild_value)
+        && v.get("layers")
+            .and_then(Value::as_object)
+            .is_some_and(|m| m.values().all(Value::is_string))
+}
+
+#[tauri::command]
+pub async fn save_bild_version(app: AppHandle, dir: String, name: String) -> CmdResult<()> {
+    let base = project_dir_checked(&app, &dir)?;
+    let target = base.join(versions::VERSION_DIR);
+    blocking(move || {
+        let bytes = build_bild_version(&base)?;
+        versions::save_version_bytes(&target, &name, &bytes, versions::KEEP_VERSIONS)
+    })
+    .await
+}
+
+/// Liest eine Bild-Version (Dokument und Ebenen-PNGs); geschrieben wird nichts.
+#[tauri::command]
+pub async fn restore_bild_version(app: AppHandle, dir: String, name: String) -> CmdResult<Value> {
+    let target = project_versions_dir(&app, &dir)?;
+    blocking(move || {
+        let bytes = versions::read_version(&target, &name)?;
+        let v: Value =
+            serde_json::from_slice(&bytes).map_err(|e| CmdError::new("parse", e.to_string()))?;
+        if !valid_bild_version(&v) {
+            return Err(CmdError::new("parse", "Diese Version ist beschädigt"));
+        }
+        Ok(v)
+    })
+    .await
+}
+
+/// Bilddatei (PNG/JPG) unter dem Projekt-Stamm: nur dort, nur diese Endungen, höchstens `MAX_IMAGE_BYTES`.
+pub fn image_path_checked(root: &Path, path: &str) -> CmdResult<PathBuf> {
+    let p = PathBuf::from(path);
+    let ext_ok = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg"));
+    if !paths::is_within(root, &p) || !ext_ok {
+        return Err(CmdError::invalid_path(format!(
+            "Kein Bild im Projekt: {path}"
+        )));
+    }
+    Ok(p)
+}
+
+/// Bytes einer Bilddatei im Projekt (Pixelebenen `Ebenen/<id>.png`, platzierte Bilder in `Medien/`) als Binärantwort.
+/// Fehlt die Datei, kommt eine leere Antwort.
+#[tauri::command]
+pub async fn read_image_file(app: AppHandle, path: String) -> CmdResult<tauri::ipc::Response> {
+    let p = image_path_checked(&projects_root(&app)?, &path)?;
+    let bytes = blocking(move || match fs::metadata(&p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e.into()),
+        Ok(m) if m.len() > MAX_IMAGE_BYTES => Err(CmdError::invalid_path("Das Bild ist zu groß")),
+        Ok(_) => Ok(fs::read(&p)?),
+    })
+    .await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// Auswahldialog „Bild platzieren …“ (PNG, JPG).
+#[tauri::command]
+pub async fn pick_image_files(app: AppHandle) -> CmdResult<Vec<String>> {
+    blocking(move || {
+        let picked = app
+            .dialog()
+            .file()
+            .add_filter("Bilder (PNG, JPG)", &["png", "jpg", "jpeg"])
+            .blocking_pick_files()
+            .unwrap_or_default();
+        picked
+            .into_iter()
+            .map(|p| {
+                p.into_path()
+                    .map(|p| path_string(&p))
+                    .map_err(|e| CmdError::io(e.to_string()))
+            })
+            .collect()
     })
     .await
 }
@@ -834,6 +1012,115 @@ mod tests {
         assert!(!valid_project_shape(
             json!({"version":1}).to_string().as_bytes()
         ));
+    }
+
+    fn bild_doc() -> Value {
+        json!({
+            "version": 1, "width": 1280, "height": 720, "ppi": 72, "background": "white",
+            "activeLayerId": "l-1",
+            "layers": [
+                {"id": "l-1", "kind": "pixel", "width": 1280, "height": 720},
+                {"id": "t_2", "kind": "text", "text": "Hallo"},
+                {"id": "s3", "kind": "shape"}
+            ]
+        })
+    }
+
+    #[test]
+    fn bild_shape_is_checked_separately_from_projects() {
+        let ok = bild_doc();
+        assert!(valid_bild_value(&ok));
+        assert!(valid_bild_shape(ok.to_string().as_bytes()));
+        // Ein Schnitt-Projekt ist kein Bild-Dokument und umgekehrt.
+        assert!(!valid_project_shape(ok.to_string().as_bytes()));
+        assert!(!valid_bild_shape(
+            json!({"version":1,"freeProjectId":"p-1","media":[],"sequences":[]})
+                .to_string()
+                .as_bytes()
+        ));
+        let mut empty_ok = ok.clone();
+        empty_ok["layers"] = json!([]);
+        empty_ok["activeLayerId"] = Value::Null;
+        assert!(valid_bild_value(&empty_ok));
+        for (key, bad) in [
+            ("version", json!(2)),
+            ("width", json!(0)),
+            ("width", json!(8001)),
+            ("height", json!(12.5)),
+            ("ppi", json!("72")),
+            ("background", json!("rot")),
+            ("layers", json!({})),
+            ("activeLayerId", json!(3)),
+        ] {
+            let mut v = ok.clone();
+            v[key] = bad;
+            assert!(!valid_bild_value(&v), "{key}");
+        }
+        for layer in [
+            json!({"id": "../x", "kind": "pixel"}),
+            json!({"id": "a/b", "kind": "text"}),
+            json!({"id": "", "kind": "shape"}),
+            json!({"id": "ok", "kind": "video"}),
+            json!({"kind": "pixel"}),
+        ] {
+            let mut v = ok.clone();
+            v["layers"] = json!([layer]);
+            assert!(!valid_bild_value(&v), "{layer}");
+        }
+        assert!(!valid_bild_shape(b"{kaputt"));
+    }
+
+    #[test]
+    fn bild_version_embeds_pixel_layer_pngs() {
+        let d = std::env::temp_dir().join(format!("mw-bild-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(d.join(BILD_LAYER_DIR)).unwrap();
+        assert!(build_bild_version(&d).is_err());
+        save_json(&d.join(BILD_FILE), &bild_doc()).unwrap();
+        fs::write(d.join(BILD_LAYER_DIR).join("l-1.png"), [137u8, 80, 78, 71]).unwrap();
+        // fremde Dateien im Ebenen-Ordner gehören nicht in die Version
+        fs::write(d.join(BILD_LAYER_DIR).join("alt.png"), [1u8]).unwrap();
+        let v: Value = serde_json::from_slice(&build_bild_version(&d).unwrap()).unwrap();
+        assert!(valid_bild_version(&v));
+        assert_eq!(v["doc"], bild_doc());
+        let layers = v["layers"].as_object().unwrap();
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers["l-1"], json!("iVBORw=="));
+        // Speichern und Lesen über die Versionsablage
+        let dir = d.join(versions::VERSION_DIR);
+        let name = "2026-11-28 10-00-00.json";
+        versions::save_version_bytes(&dir, name, &build_bild_version(&d).unwrap(), 20).unwrap();
+        let back: Value =
+            serde_json::from_slice(&versions::read_version(&dir, name).unwrap()).unwrap();
+        assert_eq!(back, v);
+        let mut broken = v.clone();
+        broken["layers"]["l-1"] = json!(5);
+        assert!(!valid_bild_version(&broken));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn image_reads_stay_in_the_project_root() {
+        let root = Path::new("/home/u/Movies/Medienwerkstatt");
+        assert!(
+            image_path_checked(root, "/home/u/Movies/Medienwerkstatt/F_X_1/Ebenen/l-1.png").is_ok()
+        );
+        assert!(
+            image_path_checked(root, "/home/u/Movies/Medienwerkstatt/F_X_1/Medien/Foto.JPG")
+                .is_ok()
+        );
+        for bad in [
+            "/home/u/Movies/Medienwerkstatt/F_X_1/bild.json",
+            "/home/u/Movies/Medienwerkstatt/../geheim.png",
+            "/etc/x.png",
+            "relativ.png",
+            "/home/u/Movies/MedienwerkstattX/a.png",
+        ] {
+            assert_eq!(
+                image_path_checked(root, bad).unwrap_err().code,
+                "invalid_path",
+                "{bad}"
+            );
+        }
     }
 
     #[test]

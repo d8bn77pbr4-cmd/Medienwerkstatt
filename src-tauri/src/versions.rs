@@ -45,10 +45,21 @@ pub struct VersionInfo {
 
 /// Kopiert `src` atomar nach `<versions_dir>/<name>` und behält danach nur die neuesten `keep` Versionen.
 pub fn save_version(src: &Path, versions_dir: &Path, name: &str, keep: usize) -> CmdResult<()> {
-    let name = checked_name(name)?;
+    checked_name(name)?;
     let bytes = fs::read(src)?;
+    save_version_bytes(versions_dir, name, &bytes, keep)
+}
+
+/// Wie `save_version`, aber mit fertigem Inhalt (Bild-Projekte: Dokument samt Ebenen-PNGs in einer Datei).
+pub fn save_version_bytes(
+    versions_dir: &Path,
+    name: &str,
+    bytes: &[u8],
+    keep: usize,
+) -> CmdResult<()> {
+    let name = checked_name(name)?;
     fs::create_dir_all(versions_dir)?;
-    write_atomic(&versions_dir.join(name), &bytes, 0)?;
+    write_atomic(&versions_dir.join(name), bytes, 0)?;
     prune(versions_dir, keep);
     Ok(())
 }

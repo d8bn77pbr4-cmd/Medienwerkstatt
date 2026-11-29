@@ -240,7 +240,8 @@ mod tests {
             parse_probe(j).unwrap().container.as_deref(),
             Some("mov,mp4,m4a,3gp,3g2,mj2")
         );
-        let none = r#"{"streams":[{"codec_type":"audio","codec_name":"aac"}],"format":{"duration":"1"}}"#;
+        let none =
+            r#"{"streams":[{"codec_type":"audio","codec_name":"aac"}],"format":{"duration":"1"}}"#;
         assert!(parse_probe(none).unwrap().container.is_none());
     }
 

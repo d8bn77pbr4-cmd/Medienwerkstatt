@@ -4,7 +4,7 @@ import type { Backend } from '../backend/Backend';
 import type { VersionInfo } from '../backend/types';
 import { projectFolderFor } from '../domain/assignments/naming';
 import type { Assignment, ShotSize } from '../domain/assignments/types';
-import { folderOf, type FreeProject, type OpenedRef } from '../domain/projects';
+import { folderOf, isBildProject, type FreeProject, type OpenedRef } from '../domain/projects';
 import { History } from '../domain/timeline/history';
 import { sanitizeProject } from '../domain/timeline/schema';
 import { newSequence, withFormat } from '../domain/timeline/sequence';
@@ -84,6 +84,11 @@ export interface ProjectStore {
    * `switchError` ist gesetzt und das Ergebnis ist `false`.
    */
   open(target: OpenTarget, backend?: Backend): Promise<boolean>;
+  /**
+   * Sichert und schließt das offene Projekt (Wechsel ins Bildprogramm). `false` (und `switchError`), wenn das Sichern scheitert;
+   * ohne offenes Projekt sofort `true`.
+   */
+  close(): Promise<boolean>;
   import(paths: string[]): Promise<MediaItem[]>;
   /**
    * Proxy für ein Video des offenen Projekts, dessen Original in der Vorschau nicht spielt: kommt in der Warteschlange
@@ -173,6 +178,8 @@ function isProject(v: unknown): v is Project {
 /** Neues Projekt: Aufträge nach der ersten Video-Abgabe (ohne: `null`), freie Projekte im gewählten Format. */
 function freshProject(t: OpenTarget): Project | null {
   if (t.kind === 'free') {
+    // Bild-Projekte öffnet `useBild`, nie der Schnitt.
+    if (isBildProject(t.project)) return null;
     const { format, name, id } = t.project;
     const seq = newSequence({ width: format.width, height: format.height, fps: format.fps, name });
     return { version: 1, freeProjectId: id, media: [], sequences: [seq], activeSequenceId: seq.id, exports: [] };
@@ -333,6 +340,27 @@ export const useProject = create<ProjectStore>()((set, get) => {
       });
       inFlight = { key, promise };
       return promise;
+    },
+
+    async close() {
+      if (get().status === 'idle' && !get().target) return true;
+      if (dirty) {
+        await flush();
+        if (dirty) {
+          set({ switchError: SWITCH_ERROR });
+          return false;
+        }
+      }
+      await persisted();
+      openToken++;
+      inFlight = null;
+      cancelTimer();
+      history = null;
+      gesture = null;
+      dropQueuedProxies();
+      proxyFailed = new Set();
+      set({ ...EMPTY });
+      return true;
     },
 
     async import(paths) {

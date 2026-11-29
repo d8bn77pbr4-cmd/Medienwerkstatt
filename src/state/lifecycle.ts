@@ -1,5 +1,6 @@
 import { useApp } from './appStore';
 import { attachAutosave, attachSaveShortcut } from './autosave';
+import { useBild } from './bildStore';
 import { useProject } from './projectStore';
 
 /**
@@ -12,6 +13,7 @@ export function attachLifecycle(): () => void {
   const flush = () => {
     void useApp.getState().flush();
     void useProject.getState().flush();
+    void useBild.getState().flush();
   };
   const onVisibility = () => {
     if (document.visibilityState === 'hidden') flush();

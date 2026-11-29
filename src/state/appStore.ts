@@ -11,7 +11,8 @@ import type { Project } from '../domain/timeline/types';
 import type { ResearchDoc } from '../domain/chef/research';
 import { loadRules } from '../domain/chef/rules';
 import type { Clock } from '../domain/time';
-import { checkProjectName, freeProjectsOf, newFreeProject, type FreeProject, type OpenedRef, type ProjectFormat } from '../domain/projects';
+import { checkProjectName, freeProjectsOf, isBildProject, newBildProject, newFreeProject, type BildProject, type OpenedRef, type ProjectFormat, type SchnittProject } from '../domain/projects';
+import type { BildSetup } from '../domain/bild/types';
 import { prepareFrames, type GeminiPreparation } from './geminiFrames';
 import type { GeminiChoice } from './gemini';
 import { loadProjectFor } from './projectAccess';
@@ -74,7 +75,11 @@ export interface AppStore {
   toggleChecklist(assignmentId: string, itemId: string): void;
   setDevTimeOffset(ms: number): void;
   /** Freies Projekt anlegen (Name wird getrimmt, 1–60 Zeichen); `null` bei ungültigem Namen. Sichert sofort. */
-  createProject(name: string, format: ProjectFormat): FreeProject | null;
+  createProject(name: string, format: ProjectFormat): SchnittProject | null;
+  /** Bild-Projekt anlegen (Größe, Auflösung, Hintergrund); `null` bei ungültigem Namen. Sichert sofort. */
+  createBildProject(name: string, setup: BildSetup): BildProject | null;
+  /** Bild-Projekt: neue Dokumentgröße nach dem Freistellen (für die Projektübersicht). */
+  setBildSize(id: string, width: number, height: number): void;
   /** Anzeigenamen eines freien Projekts ändern (der Ordner bleibt). `false` bei ungültigem Namen. */
   renameProject(id: string, name: string): boolean;
   /** Ein Projekt wurde in der Werkstatt geöffnet: `lastOpened` setzen, bei freien Projekten auch `openedAt`. */
@@ -359,7 +364,7 @@ export const useApp = create<AppStore>()((set, get) => {
       const s = get().state;
       const clock = get().clock;
       const free = s?.projects?.find((p) => p.id === freeProjectId);
-      if (!s || !clock || !backend || !free) return Promise.reject(new Error('Das Projekt wurde nicht gefunden.'));
+      if (!s || !clock || !backend || !free || isBildProject(free)) return Promise.reject(new Error('Das Projekt wurde nicht gefunden.'));
       const b = backend;
       const p = (async () => {
         const evaluation = await runPractice({ backend: b, rules: loadRules(), freeProjectId, format: free.format, project, at: clock.now(), onProgress });
@@ -448,6 +453,26 @@ export const useApp = create<AppStore>()((set, get) => {
       // Der neue Eintrag muss ein sofortiges Beenden überleben (das Projekt selbst sichert der projectStore sofort).
       void flush();
       return p;
+    },
+
+    createBildProject(name, setup) {
+      const s = get().state;
+      const clock = get().clock;
+      const check = checkProjectName(name);
+      if (!s || !clock || !check.ok) return null;
+      const p = newBildProject(check.name, setup, clock.now());
+      commit((cur) => ({ ...cur, projects: [...(cur.projects ?? []), p] }));
+      void flush();
+      return p;
+    },
+
+    setBildSize(id, width, height) {
+      commit((s) => {
+        const list = s.projects ?? [];
+        const cur = list.find((p) => p.id === id);
+        if (!cur || cur.app !== 'bild' || (cur.bild.width === width && cur.bild.height === height)) return s;
+        return { ...s, projects: list.map((p) => (p.id === id && p.app === 'bild' ? { ...p, bild: { ...p.bild, width, height } } : p)) };
+      });
     },
 
     renameProject(id, name) {

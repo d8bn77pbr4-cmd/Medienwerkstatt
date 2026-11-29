@@ -4,7 +4,7 @@ import { getBackend } from '../../backend';
 import type { Assignment, Deliverable, VideoSpec } from '../../domain/assignments/types';
 import { canCorrect } from '../../domain/chef/correction';
 import { loadRules } from '../../domain/chef/rules';
-import type { FreeProject } from '../../domain/projects';
+import type { SchnittProject } from '../../domain/projects';
 import { EXPORT_PRESETS, defaultPresetFor, freePresetFor } from '../../domain/render/presets';
 import type { ExportPresetId, ExportRecord } from '../../domain/timeline/types';
 import { useApp } from '../../state/appStore';
@@ -190,7 +190,7 @@ export function ExportSheet({ assignment, onClose, onSubmit }: { assignment: Ass
  * ⌘M in einem freien Projekt: Sequenz und Vorlage frei wählen, exportieren, danach im Finder zeigen.
  * Ohne Auftrag gibt es keine Vorgaben und kein „Abgeben“.
  */
-export function FreeExportSheet({ freeProject, onClose }: { freeProject: FreeProject; onClose(): void }) {
+export function FreeExportSheet({ freeProject, onClose }: { freeProject: SchnittProject; onClose(): void }) {
   const project = useProject((s) => s.project);
   const dir = useProject((s) => s.dir);
   const limiter = useProject((s) => projectSetting(s.project, 'safetyLimiter'));

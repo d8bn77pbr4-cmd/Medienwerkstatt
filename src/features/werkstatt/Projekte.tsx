@@ -1,14 +1,16 @@
 import { Pencil, Plus } from 'lucide-react';
 import { useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { PROJECT_FORMATS, PROJECT_NAME_MAX, checkProjectName, formatLabel, type FreeProject } from '../../domain/projects';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { BACKGROUND_LABELS, BILD_TEMPLATES, bildSizeLabel, checkBildSize, templateLabel } from '../../domain/bild/templates';
+import { BILD_BACKGROUNDS, type BildBackground } from '../../domain/bild/types';
+import { APP_LABELS, PROJECT_FORMATS, PROJECT_NAME_MAX, appOf, checkProjectName, formatLabel, type FreeProject, type ProjectApp } from '../../domain/projects';
 import { useApp } from '../../state/appStore';
 import { useNow } from '../../state/useNow';
 import { Sheet } from '../../shell/Sheet';
 import { formatDeadline } from '../auftraege/format';
 import { StatusBadge } from '../auftraege/StatusBadge';
 import { useStatusOf } from '../auftraege/useStatus';
-import { openedText, projectEntries, type ProjectEntry } from './projectList';
+import { appFilterOf, filterEntries, navOf, openedText, projectEntries, type AppFilter, type ProjectEntry } from './projectList';
 import '../auftraege/auftraege.css';
 import './projekte.css';
 import './workspace.css';
@@ -47,21 +49,55 @@ function NameField({ id, value, error, onChange }: { id: string; value: string; 
   );
 }
 
-/** „Neues Projekt“: Name und Format; Enter legt an, Esc bricht ab. */
-function NewProjectSheet({ onClose, onCreated }: { onClose(): void; onCreated(p: FreeProject): void }) {
+const APP_HINTS: Record<ProjectApp, string> = {
+  schnitt: 'Videos schneiden: Clips, Timeline, Ton, Farbe, Export.',
+  bild: 'Bilder gestalten: Ebenen, Pinsel, Text, Formen, Export als PNG oder JPG.',
+};
+const CUSTOM = 'eigene';
+
+/** Zahl aus einem Eingabefeld (leer/ungültig = NaN). */
+const num = (s: string) => (s.trim() === '' ? NaN : Number(s.replace(',', '.')));
+
+/**
+ * „Neues Projekt“: zuerst das Programm (Schnitt oder Bild), dann Name und die Einstellungen des Programms – Schnitt: Format;
+ * Bild: Vorlage oder eigene Größe mit Auflösung und Hintergrund. Enter legt an, Esc bricht ab.
+ */
+function NewProjectSheet({ initialApp, onClose, onCreated }: { initialApp: ProjectApp; onClose(): void; onCreated(p: FreeProject): void }) {
   const create = useApp((s) => s.createProject);
+  const createBild = useApp((s) => s.createBildProject);
+  const [app, setApp] = useState<ProjectApp>(initialApp);
   const [name, setName] = useState('');
   const [formatId, setFormatId] = useState(PROJECT_FORMATS[0].id);
+  const [templateId, setTemplateId] = useState(BILD_TEMPLATES[0].id);
+  const [custom, setCustom] = useState({ width: '1920', height: '1080', ppi: '72' });
+  const [background, setBackground] = useState<BildBackground>('white');
   const [error, setError] = useState<string | null>(null);
+  const [sizeError, setSizeError] = useState<string | null>(null);
   const submit = () => {
     const check = checkProjectName(name);
     if (!check.ok) {
       setError(check.error);
       return;
     }
-    const format = (PROJECT_FORMATS.find((f) => f.id === formatId) ?? PROJECT_FORMATS[0]).format;
-    const p = create(check.name, format);
+    if (app === 'schnitt') {
+      const format = (PROJECT_FORMATS.find((f) => f.id === formatId) ?? PROJECT_FORMATS[0]).format;
+      const p = create(check.name, format);
+      if (p) onCreated(p);
+      return;
+    }
+    const t = BILD_TEMPLATES.find((x) => x.id === templateId);
+    const size = t ? { width: t.width, height: t.height, ppi: t.ppi } : { width: num(custom.width), height: num(custom.height), ppi: num(custom.ppi) };
+    const ok = checkBildSize(size.width, size.height, size.ppi);
+    if (!ok.ok) {
+      setSizeError(ok.error);
+      return;
+    }
+    const p = createBild(check.name, { ...size, background });
     if (p) onCreated(p);
+  };
+  const setSize = (k: keyof typeof custom, v: string) => {
+    setCustom((c) => ({ ...c, [k]: v }));
+    if (sizeError) setSizeError(null);
   };
   return (
     <Sheet
@@ -88,6 +124,18 @@ function NewProjectSheet({ onClose, onCreated }: { onClose(): void; onCreated(p:
           submit();
         }}
       >
+        <fieldset className="proj-apps">
+          <legend>Programm</legend>
+          {(['schnitt', 'bild'] as const).map((a) => (
+            <label key={a} className={`proj-app-choice${app === a ? ' is-checked' : ''}`}>
+              <input type="radio" name="neu-app" value={a} checked={app === a} aria-describedby={`neu-app-${a}`} onChange={() => setApp(a)} />
+              <span className="proj-app-name">{APP_LABELS[a]}</span>
+              <span id={`neu-app-${a}`} className="proj-app-hint">
+                {APP_HINTS[a]}
+              </span>
+            </label>
+          ))}
+        </fieldset>
         <NameField
           id="neu-name"
           value={name}
@@ -97,15 +145,64 @@ function NewProjectSheet({ onClose, onCreated }: { onClose(): void; onCreated(p:
             if (error) setError(null);
           }}
         />
-        <fieldset className="proj-formats">
-          <legend>Format</legend>
-          {PROJECT_FORMATS.map((f) => (
-            <label key={f.id} className="proj-format">
-              <input type="radio" name="neu-format" value={f.id} checked={formatId === f.id} onChange={() => setFormatId(f.id)} />
-              <span>{f.label}</span>
-            </label>
-          ))}
-        </fieldset>
+        {app === 'schnitt' ? (
+          <fieldset className="proj-formats">
+            <legend>Format</legend>
+            {PROJECT_FORMATS.map((f) => (
+              <label key={f.id} className="proj-format">
+                <input type="radio" name="neu-format" value={f.id} checked={formatId === f.id} onChange={() => setFormatId(f.id)} />
+                <span>{f.label}</span>
+              </label>
+            ))}
+          </fieldset>
+        ) : (
+          <>
+            <fieldset className="proj-formats">
+              <legend>Vorlage</legend>
+              {BILD_TEMPLATES.map((t) => (
+                <label key={t.id} className="proj-format">
+                  <input type="radio" name="neu-vorlage" value={t.id} checked={templateId === t.id} onChange={() => setTemplateId(t.id)} />
+                  <span>{templateLabel(t)}</span>
+                </label>
+              ))}
+              <label className="proj-format">
+                <input type="radio" name="neu-vorlage" value={CUSTOM} checked={templateId === CUSTOM} onChange={() => setTemplateId(CUSTOM)} />
+                <span>Eigene Größe</span>
+              </label>
+            </fieldset>
+            {templateId === CUSTOM && (
+              <div className="proj-size">
+                <div className="field">
+                  <label htmlFor="neu-breite">Breite (px)</label>
+                  <input id="neu-breite" type="number" min={1} max={8000} step={1} value={custom.width} onChange={(e) => setSize('width', e.target.value)} aria-invalid={sizeError ? true : undefined} />
+                </div>
+                <div className="field">
+                  <label htmlFor="neu-hoehe">Höhe (px)</label>
+                  <input id="neu-hoehe" type="number" min={1} max={8000} step={1} value={custom.height} onChange={(e) => setSize('height', e.target.value)} aria-invalid={sizeError ? true : undefined} />
+                </div>
+                <div className="field">
+                  <label htmlFor="neu-ppi">Auflösung (ppi)</label>
+                  <input id="neu-ppi" type="number" min={1} max={1200} step={1} value={custom.ppi} onChange={(e) => setSize('ppi', e.target.value)} aria-invalid={sizeError ? true : undefined} />
+                </div>
+              </div>
+            )}
+            {sizeError && (
+              <p className="ws-warn" role="alert">
+                {sizeError}
+              </p>
+            )}
+            <fieldset className="proj-formats proj-bg">
+              <legend>Hintergrund</legend>
+              {BILD_BACKGROUNDS.map((b) => (
+                <label key={b} className="proj-format">
+                  <input type="radio" name="neu-hintergrund" value={b} checked={background === b} onChange={() => setBackground(b)} />
+                  <span className={`proj-swatch is-${b}`} aria-hidden="true" />
+                  <span>{BACKGROUND_LABELS[b]}</span>
+                </label>
+              ))}
+            </fieldset>
+          </>
+        )}
       </form>
     </Sheet>
   );
@@ -166,6 +263,17 @@ function RenameSheet({ project, onClose }: { project: FreeProject; onClose(): vo
 
 type StatusOf = ReturnType<typeof useStatusOf>;
 
+/** Marke des Programms: Text mit Rahmen (nie nur Farbe). */
+function AppBadge({ app }: { app: ProjectApp }) {
+  return <span className={`proj-app is-${app}`}>{APP_LABELS[app]}</span>;
+}
+
+const FILTERS: { id: AppFilter; label: string }[] = [
+  { id: 'alle', label: 'Alle' },
+  { id: 'schnitt', label: 'Schnitt' },
+  { id: 'bild', label: 'Bild' },
+];
+
 function EntryRow({ e, now, statusOf, onOpen, onRename }: { e: ProjectEntry; now: number; statusOf: StatusOf; onOpen(): void; onRename?(): void }) {
   if (e.kind === 'free') {
     const p = e.project;
@@ -175,8 +283,11 @@ function EntryRow({ e, now, statusOf, onOpen, onRename }: { e: ProjectEntry; now
           <span className="proj-main">
             <span className="proj-name">{p.name}</span>
             <span className="proj-meta">
-              {formatLabel(p.format)} · {openedText(p.openedAt, now)}
+              {p.app === 'bild' ? bildSizeLabel(p.bild) : formatLabel(p.format)} · {openedText(p.openedAt, now)}
             </span>
+          </span>
+          <span className="proj-side">
+            <AppBadge app={appOf(p)} />
           </span>
         </button>
         <button type="button" className="icon-btn proj-rename" aria-label={`„${p.name}“ umbenennen`} title="Umbenennen" onClick={onRename}>
@@ -199,6 +310,7 @@ function EntryRow({ e, now, statusOf, onOpen, onRename }: { e: ProjectEntry; now
           </span>
         </span>
         <span className="proj-side">
+          <AppBadge app="schnitt" />
           <StatusBadge status={status} />
           {countdown && <span className={`countdown${countdown.late ? ' is-late' : ''}`}>{countdown.text}</span>}
         </span>
@@ -209,19 +321,27 @@ function EntryRow({ e, now, statusOf, onOpen, onRename }: { e: ProjectEntry; now
   );
 }
 
-/** Projektübersicht `/projekte`: alle freien Projekte und Auftragsprojekte, „Neues Projekt“. Immer dunkel wie die Werkstatt. */
+/** Projektübersicht `/projekte`: alle freien Projekte und Auftragsprojekte, Filter nach Programm, „Neues Projekt“. Immer dunkel wie die Werkstatt. */
 export function Projekte() {
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
   const state = useApp((s) => s.state);
   const ready = useApp((s) => s.ready);
   const now = useNow();
   const statusOf = useStatusOf();
   const [creating, setCreating] = useState(false);
   const [renaming, setRenaming] = useState<FreeProject | null>(null);
-  const entries = useMemo(() => (state ? projectEntries(state) : []), [state]);
+  const filter = appFilterOf(params.get('app'));
+  const all = useMemo(() => (state ? projectEntries(state) : []), [state]);
+  const entries = useMemo(() => filterEntries(all, filter), [all, filter]);
 
-  const open = (e: ProjectEntry) =>
-    navigate('/', { state: e.kind === 'free' ? { projectId: e.project.id } : { assignmentId: e.assignment.id } });
+  const setFilter = (f: AppFilter) => {
+    const next = new URLSearchParams(params);
+    if (f === 'alle') next.delete('app');
+    else next.set('app', f);
+    setParams(next, { replace: true });
+  };
+  const open = (e: ProjectEntry) => navigate('/', { state: navOf(e) });
   const newButton = (
     <button type="button" className="btn btn-primary pressable" onClick={() => setCreating(true)}>
       <Plus aria-hidden="true" /> Neues Projekt
@@ -235,41 +355,58 @@ export function Projekte() {
         <div className="proj-head">
           <div>
             <h1>Projekte</h1>
-            <p className="page-lead">Schneide, was du willst – eigene Projekte gehen immer. Aufträge kommen einfach dazu.</p>
+            <p className="page-lead">Schneide und gestalte, was du willst – eigene Projekte gehen immer. Aufträge kommen einfach dazu.</p>
           </div>
-          {ready && entries.length > 0 && newButton}
+          {ready && all.length > 0 && newButton}
         </div>
 
         {!ready ? (
           <p className="muted proj-loading">Wird geladen …</p>
-        ) : entries.length === 0 ? (
+        ) : all.length === 0 ? (
           <section className="proj-empty" aria-labelledby="proj-empty-h">
             <h2 id="proj-empty-h">Noch keine Projekte</h2>
-            <p className="muted">Leg dein erstes Projekt an: Clips rein, schneiden, ausprobieren. Ganz ohne Auftrag und ohne Frist.</p>
+            <p className="muted">Leg dein erstes Projekt an: einen Film im Schnitt oder ein Bild. Ganz ohne Auftrag und ohne Frist.</p>
             {newButton}
           </section>
         ) : (
           <section aria-labelledby="proj-list-h">
-            <h2 id="proj-list-h" className="proj-list-h">
-              Zuletzt geöffnet
-            </h2>
-            <ul className="proj-list" role="list">
-              {entries.map((e) => (
-                <EntryRow
-                  key={e.kind === 'free' ? e.project.id : e.assignment.id}
-                  e={e}
-                  now={now}
-                  statusOf={statusOf}
-                  onOpen={() => open(e)}
-                  onRename={e.kind === 'free' ? () => setRenaming(e.project) : undefined}
-                />
-              ))}
-            </ul>
+            <div className="proj-list-bar">
+              <h2 id="proj-list-h" className="proj-list-h">
+                Zuletzt geöffnet
+              </h2>
+              <div className="proj-filter" role="group" aria-label="Nach Programm filtern">
+                {FILTERS.map((f) => (
+                  <button key={f.id} type="button" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {entries.length === 0 ? (
+              <div className="proj-empty proj-empty-filter">
+                <p className="muted">{filter === 'bild' ? 'Noch kein Bild-Projekt. Leg eins an – etwa ein YouTube-Thumbnail oder ein Plakat.' : 'Noch kein Schnitt-Projekt.'}</p>
+                {newButton}
+              </div>
+            ) : (
+              <ul className="proj-list" role="list">
+                {entries.map((e) => (
+                  <EntryRow
+                    key={e.kind === 'free' ? e.project.id : e.assignment.id}
+                    e={e}
+                    now={now}
+                    statusOf={statusOf}
+                    onOpen={() => open(e)}
+                    onRename={e.kind === 'free' ? () => setRenaming(e.project) : undefined}
+                  />
+                ))}
+              </ul>
+            )}
           </section>
         )}
       </div>
       {creating && (
         <NewProjectSheet
+          initialApp={filter === 'bild' ? 'bild' : 'schnitt'}
           onClose={() => setCreating(false)}
           onCreated={(p) => {
             setCreating(false);

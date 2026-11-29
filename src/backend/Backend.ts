@@ -1,3 +1,5 @@
+import type { BildDoc } from '../domain/bild/types';
+import type { BildVersion } from '../domain/bild/version';
 import type { AppState, LibraryBackend, LoadResult, Measurements, MediaItem, Project, Segment, UrlCheck, VersionInfo } from './types';
 
 export interface Backend {
@@ -15,6 +17,21 @@ export interface Backend {
   restoreProjectVersion(dir: string, name: string): Promise<Project>;
   /** Wie `saveProjectVersion` für den App-Zustand (Ordner `Auto-Save/` neben der Zustandsdatei). */
   saveStateVersion(name: string): Promise<void>;
+  /** Bild-Projekt: `bild.json` im Projektordner lesen (mit Rückfall auf die Sicherungskopie); fehlt sie, `value: null`. */
+  loadBild(dir: string): Promise<LoadResult<BildDoc>>;
+  /** `bild.json` atomar sichern; Rust lehnt ein ungültiges Dokument ab. Pixelebenen schreibt `writeFile` (`Ebenen/<id>.png`). */
+  saveBild(dir: string, doc: BildDoc): Promise<void>;
+  /**
+   * Sicherungsversion eines Bild-Projekts: Dokument und PNGs aller Pixelebenen in einer Datei `Auto-Save/<name>` (gleiche Namen,
+   * gleiche Liste `listProjectVersions`, die neuesten 20 bleiben).
+   */
+  saveBildVersion(dir: string, name: string): Promise<void>;
+  /** Liest eine Bild-Version (schreibt nichts). */
+  restoreBildVersion(dir: string, name: string): Promise<BildVersion>;
+  /** Bytes einer PNG-/JPG-Datei unter dem Projekt-Stamm (Pixelebenen, platzierte Bilder); fehlt sie, `null`. */
+  readImageFile(path: string): Promise<Uint8Array | null>;
+  /** Auswahldialog „Bild platzieren …“ (PNG, JPG); abgebrochen = leere Liste. */
+  pickImageFiles(): Promise<string[]>;
   pickMediaFiles(): Promise<string[]>;
   importMedia(dir: string, paths: string[], mode: 'copy' | 'link'): Promise<MediaItem[]>;
   createProxy(dir: string, m: MediaItem, onProgress: (p: number) => void): Promise<string>;

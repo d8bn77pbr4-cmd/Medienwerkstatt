@@ -1,4 +1,5 @@
 import type { AppState, Assignment, FreeProject } from '../../backend/types';
+import { appOf, type ProjectApp } from '../../domain/projects';
 
 /** Ein Eintrag der Projektübersicht: freies Projekt oder Projekt eines Video-Auftrags. */
 export type ProjectEntry = { kind: 'free'; project: FreeProject; at: number } | { kind: 'assignment'; assignment: Assignment; at: number };
@@ -45,3 +46,19 @@ export function openedText(ts: number, now: number): string {
   if (day === startOfDay(today - 1)) return `zuletzt geöffnet gestern, ${timeFmt.format(new Date(ts))} Uhr`;
   return `zuletzt geöffnet am ${dateFmt.format(new Date(ts))}`;
 }
+
+/** Programm eines Eintrags: freie Projekte nach `app`, Aufträge sind Schnitt. */
+export const entryApp = (e: ProjectEntry): ProjectApp => (e.kind === 'free' ? appOf(e.project) : 'schnitt');
+
+/** Filter der Projektübersicht (`?app=schnitt|bild`, sonst alle). */
+export type AppFilter = 'alle' | ProjectApp;
+export const appFilterOf = (raw: string | null): AppFilter => (raw === 'schnitt' || raw === 'bild' ? raw : 'alle');
+export const filterEntries = (entries: ProjectEntry[], f: AppFilter): ProjectEntry[] => (f === 'alle' ? entries : entries.filter((e) => entryApp(e) === f));
+
+/** Zuletzt geöffnetes Projekt eines Programms (App-Leiste) oder `null`. */
+export function latestOfApp(state: AppState, app: ProjectApp): ProjectEntry | null {
+  return projectEntries(state).find((e) => entryApp(e) === app) ?? null;
+}
+
+/** Navigationszustand der Werkstatt (`/`) für einen Eintrag. */
+export const navOf = (e: ProjectEntry) => (e.kind === 'free' ? { projectId: e.project.id } : { assignmentId: e.assignment.id });

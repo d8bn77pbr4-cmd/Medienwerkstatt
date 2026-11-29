@@ -4,6 +4,8 @@ import type { Backend } from './Backend';
 import { isValidState } from './schema';
 import type { AppState, LibraryBackend, LibraryFile, LibraryKind, LoadResult, Measurements, MediaItem, Project, Segment, UrlCheck, VersionInfo } from './types';
 import { uuid } from '../domain/uuid';
+import type { BildDoc } from '../domain/bild/types';
+import { parseBildVersion, type BildVersion } from '../domain/bild/version';
 
 /** Fehler eines Tauri-Befehls: `code` ist einer von tool_missing, tool_failed, io, parse, invalid_key, rate_limited, offline, invalid_path. */
 export class CommandError extends Error {
@@ -81,6 +83,28 @@ export class TauriBackend implements Backend {
   }
   saveStateVersion(name: string): Promise<void> {
     return call('save_state_version', { name });
+  }
+  loadBild(dir: string): Promise<LoadResult<BildDoc>> {
+    return call('load_bild', { dir });
+  }
+  saveBild(dir: string, doc: BildDoc): Promise<void> {
+    return call('save_bild', { dir, doc });
+  }
+  saveBildVersion(dir: string, name: string): Promise<void> {
+    return call('save_bild_version', { dir, name });
+  }
+  async restoreBildVersion(dir: string, name: string): Promise<BildVersion> {
+    const v = parseBildVersion(await call<unknown>('restore_bild_version', { dir, name }));
+    if (!v) throw new CommandError('parse', 'Diese Version ist beschädigt');
+    return v;
+  }
+  async readImageFile(path: string): Promise<Uint8Array | null> {
+    const buf = await call<ArrayBuffer | number[]>('read_image_file', { path });
+    const bytes = buf instanceof ArrayBuffer ? new Uint8Array(buf) : Uint8Array.from(buf);
+    return bytes.length > 0 ? bytes : null;
+  }
+  pickImageFiles(): Promise<string[]> {
+    return call('pick_image_files');
   }
   pickMediaFiles(): Promise<string[]> {
     return call('pick_media_files');

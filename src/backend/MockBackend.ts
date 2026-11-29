@@ -2,6 +2,9 @@ import type { Backend } from './Backend';
 import { isValidState } from './schema';
 import type { AppState, LibraryBackend, LibraryFile, LibraryKind, LoadResult, Measurements, MediaItem, Project, Segment, UrlCheck, VersionInfo } from './types';
 import { uuid } from '../domain/uuid';
+import { sanitizeBildDoc } from '../domain/bild/doc';
+import type { BildDoc } from '../domain/bild/types';
+import { base64ToBytes, bytesToBase64, parseBildVersion, type BildVersion } from '../domain/bild/version';
 
 /**
  * Browser-/Test-Backend. Spätere Tasks füllen die Methoden mit echtem
@@ -10,6 +13,10 @@ import { uuid } from '../domain/uuid';
 const KEY = 'mw-state';
 const BAK1 = 'mw-state.bak1';
 const PROJECT_KEY = (dir: string) => `mw-project:${dir}`;
+const BILD_KEY = (dir: string) => `mw-bild:${dir}`;
+/** Pixelebenen (`…/Ebenen/<id>.png`) überleben im Mock-Modus ein Neuladen der Seite (localStorage, Base64). */
+const FILE_KEY = (path: string) => `mw-file:${path}`;
+const persistedFile = (path: string) => /\/Ebenen\/[^/]+\.png$/.test(path);
 /** Testmedien des Vite-Dev-Servers (`tests/fixtures/media/` unter `/fixtures/`). */
 const FIXTURES = ['/fixtures/e2e-clip.webm', '/fixtures/e2e-clip2.webm'];
 /** WebKit spielt kein VP9/Opus-WebM: dort liefert `mediaUrl` die gleichnamigen H.264/AAC-MP4-Testmedien. */
@@ -154,6 +161,11 @@ function parseState(raw: string | null): AppState | null {
 }
 
 export class MockBackend implements Backend {
+  constructor() {
+    // Nur Browser-/Testmodus: E2E-Tests prüfen darüber geschriebene Dateien (z. B. Export).
+    if (typeof window !== 'undefined') (window as unknown as { __mwMock?: MockBackend }).__mwMock = this;
+  }
+
   /** Nur Rückfall, wenn localStorage nicht zur Verfügung steht. */
   private memory: AppState | null = null;
   private projects = new Map<string, Project>();
@@ -171,6 +183,7 @@ export class MockBackend implements Backend {
   readonly inPageDrag = dragModeFromUrl();
   /** Dateien, die `writeFile`, die Bibliothek und der Import im Speicher ablegen (Pfad → Bytes). */
   private files = new Map<string, Uint8Array>();
+  private bilder = new Map<string, BildDoc>();
   private blobUrls = new Map<string, string>();
 
   setMeasurement(m: MockMeasurement): void {
@@ -239,6 +252,77 @@ export class MockBackend implements Backend {
     if (!cur) throw { code: 'io', message: 'Kein gespeicherter Zustand' };
     putVersion(this.stateVersions, name, JSON.stringify(cur));
   }
+  async loadBild(dir: string): Promise<LoadResult<BildDoc>> {
+    const raw = readItem(BILD_KEY(dir));
+    if (raw !== null) {
+      try {
+        // Wie `loadProject`: der Store prüft und bereinigt das Dokument.
+        return { value: JSON.parse(raw) as BildDoc, restoredFromBackup: false };
+      } catch {
+        /* defekt: wie ohne Dokument */
+      }
+    }
+    return { value: this.bilder.get(dir) ?? null, restoredFromBackup: false };
+  }
+  async saveBild(dir: string, doc: BildDoc): Promise<void> {
+    if (!sanitizeBildDoc(doc)) throw { code: 'parse', message: 'Das Bilddokument ist nicht gültig' };
+    this.bilder.set(dir, doc);
+    writeItem(BILD_KEY(dir), JSON.stringify(doc));
+  }
+  async saveBildVersion(dir: string, name: string): Promise<void> {
+    checkVersionName(name);
+    const doc = this.bilder.get(dir) ?? (await this.loadBild(dir)).value;
+    if (!doc) throw { code: 'io', message: 'Kein gespeichertes Bild' };
+    const layers: Record<string, string> = {};
+    for (const l of doc.layers) {
+      if (l.kind !== 'pixel') continue;
+      const bytes = this.fileBytes(`${dir}/Ebenen/${l.id}.png`);
+      if (bytes) layers[l.id] = bytesToBase64(bytes);
+    }
+    const map = this.projectVersions.get(dir) ?? new Map<string, StoredVersion>();
+    this.projectVersions.set(dir, map);
+    putVersion(map, name, JSON.stringify({ bildVersion: 1, doc, layers }));
+  }
+  async restoreBildVersion(dir: string, name: string): Promise<BildVersion> {
+    checkVersionName(name);
+    const v = this.projectVersions.get(dir)?.get(name);
+    if (!v) throw { code: 'io', message: 'Version nicht gefunden' };
+    const parsed = parseBildVersion(JSON.parse(v.json));
+    if (!parsed) throw { code: 'parse', message: 'Diese Version ist beschädigt' };
+    return parsed;
+  }
+  async readImageFile(path: string): Promise<Uint8Array | null> {
+    const have = this.fileBytes(path);
+    if (have) return have;
+    // Testbilder des Dev-Servers (`/fixtures/…`), z. B. für „Bild platzieren …“.
+    if (path.startsWith('/fixtures/')) {
+      try {
+        const res = await fetch(path);
+        return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+  async pickImageFiles(): Promise<string[]> {
+    return [FRAME_FIXTURE];
+  }
+  /** Geschriebene Datei (Speicher, für Pixelebenen auch localStorage) oder `null`. Auch für E2E-Prüfungen. */
+  fileBytes(path: string): Uint8Array | null {
+    const mem = this.files.get(path);
+    if (mem) return mem;
+    if (!persistedFile(path)) return null;
+    const stored = readItem(FILE_KEY(path));
+    if (stored === null) return null;
+    try {
+      const bytes = base64ToBytes(stored);
+      this.files.set(path, bytes);
+      return bytes;
+    } catch {
+      return null;
+    }
+  }
   /** Nur Tests: Versionen des App-Zustands (neueste zuerst). */
   listStateVersions(): VersionInfo[] {
     return versionList(this.stateVersions);
@@ -285,7 +369,11 @@ export class MockBackend implements Backend {
   }
   async writeFile(dir: string, rel: string, bytes?: Uint8Array): Promise<string> {
     const path = `${dir}/${rel}`;
-    if (bytes) this.files.set(path, bytes);
+    if (bytes) {
+      this.files.set(path, bytes);
+      // Kein Platz mehr im localStorage: bleibt im Speicher (nur dieser Lauf).
+      if (persistedFile(path)) writeItem(FILE_KEY(path), bytesToBase64(bytes));
+    }
     return path;
   }
   async readProjectText(dir: string, rel: string): Promise<string | null> {
