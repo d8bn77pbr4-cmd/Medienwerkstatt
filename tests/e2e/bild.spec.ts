@@ -72,7 +72,8 @@ test('Bild-Projekt aus Vorlage: App-Leiste, Werkzeuge, Ebenen und Protokoll; axe
   await expect(page.getByTestId('bild-size')).toHaveText('1280×720 px · 72 ppi');
   const appbar = page.getByRole('group', { name: 'Programme der Werkstatt' });
   await expect(appbar.getByRole('button', { name: 'Bild' })).toHaveAttribute('aria-pressed', 'true');
-  await expect(appbar.getByRole('button', { name: /Motion/ })).toHaveAttribute('aria-disabled', 'true');
+  await expect(appbar.getByRole('button', { name: /Ton/ })).toHaveAttribute('aria-disabled', 'true');
+  await expect(appbar.getByRole('button', { name: 'Motion' })).toHaveAttribute('aria-pressed', 'false');
   await expect(page.getByRole('button', { name: 'Pinsel (B)' })).toHaveAttribute('aria-pressed', 'true');
   await expect(layerNames(page)).toHaveText(['Ebene 1']);
   await page.keyboard.press('v');

@@ -122,7 +122,8 @@ describe('App-Sammlung: Übersicht', () => {
     expect(latest?.kind === 'free' && latest.project.id).toBe('p-3');
     expect(latestOfApp(state([bild1]), 'schnitt')).toBeNull();
     expect(appFilterOf('bild')).toBe('bild');
-    expect(appFilterOf('motion')).toBe('alle');
+    expect(appFilterOf('motion')).toBe('motion');
+    expect(appFilterOf('ton')).toBe('alle');
     expect(appFilterOf(null)).toBe('alle');
   });
 });
