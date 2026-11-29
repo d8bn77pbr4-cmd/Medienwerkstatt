@@ -9,7 +9,7 @@ export interface AreaInfo {
 
 export const AREAS: readonly AreaInfo[] = [
   { id: 'werkstatt', label: 'Werkstatt', path: '/', lead: 'Hier schneidest du: Medien, Zeitleiste, Vorschau und Werkzeuge.' },
-  { id: 'auftraege', label: 'Aufträge', path: '/auftraege', lead: 'Alle 72 Stunden ein neuer Kundenauftrag mit Frist.' },
+  { id: 'auftraege', label: 'Aufträge', path: '/auftraege', lead: 'Zweimal pro Woche ein neuer Auftrag vom Glücksrad, mit Frist.' },
   { id: 'chefbuero', label: 'Chefbüro', path: '/chefbuero', lead: 'Der Chef bewertet deine Abgaben nach festen Regeln.' },
   { id: 'einstellungen', label: 'Einstellungen', path: '/einstellungen', lead: 'Darstellung, Ablage und optionale Hilfen.' },
 ] as const;

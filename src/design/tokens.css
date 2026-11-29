@@ -48,6 +48,14 @@
   --sidebar-w: 232px;
   --sidebar-w-collapsed: 72px;
   --topbar-h: 52px;
+
+  /* Glücksrad: 16 Segmentfarben aus Farbton + gemeinsamer Sättigung/Helligkeit (Hell: blasse Flächen, Dunkel: tiefe Flächen) */
+  --seg-sat: 72%;
+  --seg-lum: 90%;
+  --seg-edge-sat: 62%;
+  --seg-edge-lum: 42%;
+  --seg-h1: 215; --seg-h2: 25; --seg-h3: 150; --seg-h4: 280; --seg-h5: 45; --seg-h6: 190; --seg-h7: 340; --seg-h8: 100;
+  --seg-h9: 250; --seg-h10: 10; --seg-h11: 170; --seg-h12: 310; --seg-h13: 70; --seg-h14: 205; --seg-h15: 130; --seg-h16: 355;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -71,6 +79,10 @@
     --sig-info: #7aa2ff;
     --sig-date: #bf9bff;
     --glass: rgba(28, 28, 30, 0.72);
+    --seg-sat: 38%;
+    --seg-lum: 26%;
+    --seg-edge-sat: 55%;
+    --seg-edge-lum: 62%;
   }
 }
 
@@ -94,4 +106,8 @@
   --sig-info: #7aa2ff;
   --sig-date: #bf9bff;
   --glass: rgba(28, 28, 30, 0.72);
+  --seg-sat: 38%;
+  --seg-lum: 26%;
+  --seg-edge-sat: 55%;
+  --seg-edge-lum: 62%;
 }

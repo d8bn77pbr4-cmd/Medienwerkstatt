@@ -3,8 +3,10 @@ import { Link } from 'react-router-dom';
 import type { Assignment } from '../../backend/types';
 import { useApp } from '../../state/appStore';
 import { formatDeadline } from './format';
+import { useWheelStatus } from '../chefbuero/useWheel';
 import { StatusBadge } from './StatusBadge';
 import { useStatusOf } from './useStatus';
+import '../chefbuero/gluecksrad.css';
 import './auftraege.css';
 
 function AuftragCard({ a }: { a: Assignment }) {
@@ -39,6 +41,9 @@ export function AuftraegeView({ lead }: { lead: string }) {
     };
   }, [assignments]);
 
+  const wheel = useWheelStatus();
+  const wheelReady = wheel?.kind === 'ready' || wheel?.kind === 'reveal' || wheel?.kind === 'due-auto';
+
   return (
     <main className="main">
       <div className="page">
@@ -46,12 +51,21 @@ export function AuftraegeView({ lead }: { lead: string }) {
         <h1>Aufträge</h1>
         <p className="page-lead">{lead}</p>
 
+        {wheelReady && (
+          <section className="card rad-banner" role="status" data-testid="rad-banner">
+            <p>Das Glücksrad ist bereit – dreh im Chefbüro.</p>
+            <Link to="/chefbuero" className="btn btn-primary pressable">
+              Zum Glücksrad
+            </Link>
+          </section>
+        )}
+
         <section className="card auftrag-section" aria-labelledby="offen-h">
           <h2 id="offen-h">Offene Aufträge</h2>
           {!ready ? (
             <p className="muted">{initError ? 'Laden fehlgeschlagen.' : 'Wird geladen …'}</p>
           ) : current.length === 0 ? (
-            <p className="muted">Gerade ist nichts offen. Der nächste Auftrag kommt automatisch.</p>
+            <p className="muted">Gerade ist nichts offen. Der nächste Auftrag kommt mit dem nächsten Dreh am Glücksrad.</p>
           ) : (
             <ul className="auftrag-list">
               {current.map((a) => (

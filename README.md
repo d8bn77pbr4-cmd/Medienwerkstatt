@@ -51,7 +51,7 @@ Für möglichst reibungsloses Material:
 
 **Aufträge → Werkstatt → Export → Abgabe → Chefbüro**
 
-1. **Aufträge:** Den aktuellen Auftrag öffnen, Briefing und Frist lesen (Fristen enden um 18:00 Uhr). Ein neuer Auftrag kommt nach 72 Stunden.
+1. **Aufträge:** Den aktuellen Auftrag öffnen, Briefing und Frist lesen (Fristen enden um 18:00 Uhr). Neue Aufträge kommen zweimal pro Woche über das Glücksrad im Chefbüro (montags und donnerstags 00:00 Uhr); drehst du nicht innerhalb von 24 Stunden, wird automatisch gedreht.
 2. **Werkstatt:** Material importieren (Dateien ins Fenster ziehen oder über den Import-Knopf), Clips mit Einstellungsgröße beschriften, schneiden, Überblendungen, Farbe, Titel.
 3. **Export:** Mit einer der vier Vorgaben exportieren.
 4. **Abgabe:** Export beim Auftrag abgeben; die App misst Technik (Auflösung, Bildrate, Länge, Lautheit, Clipping …).

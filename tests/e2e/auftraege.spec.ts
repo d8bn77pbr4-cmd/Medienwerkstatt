@@ -128,8 +128,9 @@ test('Zeitsimulation +80 h: Status „verspätet“ in Rot mit Symbol und Text',
   await expect(late.locator('svg')).toBeVisible();
   await expect(late).toHaveCSS('color', 'rgb(215, 0, 21)');
   await expect(card(page)).toContainText('verspätet seit 2 Std. 0 Min.');
-  // 72 h später ist Auftrag #2 fällig geworden
-  await expect(page.locator('main').getByRole('link', { name: /Auftrag #2/ })).toBeVisible();
+  // Do 20:00: der Donnerstags-Slot ist drehbar, aber es gibt noch keinen Auftrag #2 – das Glücksrad wartet im Chefbüro
+  await expect(page.getByTestId('rad-banner')).toContainText('Das Glücksrad ist bereit – dreh im Chefbüro.');
+  await expect(page.locator('main').getByRole('link', { name: /Auftrag #2/ })).toHaveCount(0);
 });
 
 test('Einstellungen ohne ?dev=1 zeigen keine Entwickler-Zeit', async ({ page }) => {

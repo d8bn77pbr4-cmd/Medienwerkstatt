@@ -1,6 +1,8 @@
+import { RotateCw } from 'lucide-react';
 import { useMemo } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { countdown } from '../features/auftraege/format';
+import { useWheelStatus } from '../features/chefbuero/useWheel';
 import { accountSummary, activeAssignment, useApp } from '../state/appStore';
 import { useNow } from '../state/useNow';
 import { AppBar } from './AppBar';
@@ -14,6 +16,8 @@ export function TopBar() {
   const active = useMemo(() => activeAssignment({ state }), [state]);
   const account = useMemo(() => accountSummary({ state }), [state]);
   const cd = active ? countdown(active.deadline, now) : null;
+  const wheel = useWheelStatus();
+  const wheelReady = wheel?.kind === 'ready' || wheel?.kind === 'reveal' || wheel?.kind === 'due-auto';
   return (
     <header className="topbar">
       <div className="topbar-left">
@@ -21,6 +25,11 @@ export function TopBar() {
         {area.id === 'werkstatt' && <AppBar />}
       </div>
       <div className="topbar-right">
+        {wheelReady && (
+          <Link to="/chefbuero" className="topbar-rad pressable" data-testid="rad-badge">
+            <RotateCw aria-hidden="true" /> Glücksrad bereit
+          </Link>
+        )}
         {active && cd ? (
           <Link to={`/auftraege/${active.id}`} className="topbar-status topbar-active" title={active.title}>
             <span className="topbar-active-title">

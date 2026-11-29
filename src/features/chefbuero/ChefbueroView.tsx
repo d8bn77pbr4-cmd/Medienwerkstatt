@@ -11,6 +11,7 @@ import type { FreeProject } from '../../domain/projects';
 import { formatDeadline } from '../auftraege/format';
 import { useApp } from '../../state/appStore';
 import { useNow } from '../../state/useNow';
+import { Gluecksrad } from './Gluecksrad';
 import { Protokoll, useJumpToTool } from './Protokoll';
 import { CATEGORY_TITLES } from './ruleTitles';
 import { Stage } from './Stage';
@@ -284,6 +285,7 @@ export function ChefbueroView({ lead }: { lead: string }) {
   }
   return (
     <Shell kicker="Chefbüro" title="Chefbüro" lead={lead}>
+      <Gluecksrad />
       {counted.length === 0 ? (
         <Empty />
       ) : (

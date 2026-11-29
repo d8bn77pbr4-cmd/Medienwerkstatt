@@ -11,10 +11,10 @@ Kriterium: Die `.dmg` aus GitHub Actions lässt sich auf dem MacBook Pro 2019 in
 - [ ] Zweiter Start per Doppelklick: öffnet ohne Meldung.
 - [ ] Symbol im Dock und im Finder ist die blaue Kachel mit Klappe und Wellenform.
 
-## 2. Erster Auftrag und 72-h-Takt
-Kriterium: Beim ersten Start erscheint Auftrag #1 (Video oder Recherche) mit Frist; nach 72 h kommt der nächste (über Entwickler-Zeitsimulation testbar).
+## 2. Erster Auftrag und Glücksrad-Takt
+Kriterium: Beim ersten Start erscheint Auftrag #1 (Video oder Recherche) mit Frist; danach folgt das Glücksrad montags und donnerstags 00:00 (24 h zum Selbstdrehen, dann automatisch; höchstens 2 offene Aufträge; über Entwickler-Zeitsimulation testbar).
 - [ ] Frisch gestartet (Ordner `~/Library/Application Support/Medienwerkstatt/` vorher entfernt): unter „Aufträge“ steht Auftrag #1 mit Kunde, Briefing und Frist (18:00 Ortszeit).
-- [ ] Mit der Entwickler-Zeitsimulation 72 h vorspulen: Auftrag #2 erscheint; vorher nicht.
+- [ ] Mit der Entwickler-Zeitsimulation bis zum nächsten Mo/Do vorspulen: Glücksrad „bereit“ im Chefbüro; drehen gibt Auftrag #2 aus, nach 24 h ohne Drehen automatisch.
 - [ ] App beenden und neu starten: Aufträge und Fristen bleiben erhalten.
 
 ## 3. Import, Proxies, Vorschau

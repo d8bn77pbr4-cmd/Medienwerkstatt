@@ -41,7 +41,7 @@ export function VacationSection() {
   return (
     <section className="card" aria-labelledby="urlaub-h">
       <h2 id="urlaub-h">Urlaub</h2>
-      <p className="muted set-lead">Im Urlaub gibt es keine neuen Aufträge, und laufende Fristen verlängern sich um die Urlaubstage. Höchstens 14 Tage im Jahr.</p>
+      <p className="muted set-lead">Im Urlaub gibt es keinen Dreh am Glücksrad, und laufende Fristen verlängern sich um die Urlaubstage. Höchstens 14 Tage im Jahr.</p>
       {sorted.length > 0 && (
         <ul className="vac-list" aria-label="Eingetragener Urlaub">
           {sorted.map((v) => {
