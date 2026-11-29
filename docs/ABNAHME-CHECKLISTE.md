@@ -96,6 +96,15 @@ Hintergrund: Ein Medium mit „0:00“ und ohne Bildrate war ein Standbild, kein
   Hintergrund: Der Export ändert für bewegte Clips die Bildgröße je Bild (`scale` mit eval=frame → `rotate` → `overlay`); das ist mit ffmpeg 6.1 getestet, nicht mit der Mac-Version des Sidecars.
 - [ ] Lautstärke-Keyframes (Rampe auf −30 dB): beim Abspielen und im Export hörbar leiser.
 
+## Bild prüfen (Phase 2, Teil D)
+- [ ] App-Leiste oben: „Schnitt“, „Bild“, „Motion · Bald“, „Ton · Bald“. „Neues Projekt“ → Programm „Bild“ → Vorlage „YouTube-Thumbnail“ → Anlegen: Das Bildprogramm öffnet mit „Ebene 1“; die Übersicht zeigt die Marke „Bild“.
+- [ ] Pinsel (B): Striche bleiben flüssig, auch bei 1920×1080 mit zehn Ebenen (⇧⌘N); [ ] ändert die Größe (auf der deutschen Tastatur ⌥5/⌥6), ⌘Z nimmt den Strich zurück, das Protokoll springt per Klick.
+- [ ] Text (T): Klick ins Bild, tippen, ⌘↩ übernimmt (auch ↩ im Ziffernblock), Esc bricht ab. Die Schrift im Eingabefeld sieht aus wie danach im Bild.
+- [ ] Ebenen ziehen im Bedienfeld „Ebenen“ (Zeiger-Ereignisse; HTML5-Ziehen kommt im Fenster nicht an), Auge, Schloss, Deckkraft, Doppelklick zum Umbenennen.
+- [ ] Freistellen (C): Griffe ziehen, ↩ wendet an; ⌥⌘0 zeigt 100 % (⌘1 bleibt „Werkstatt“), ⌘0 das ganze Bild, Leertaste halten = Hand.
+- [ ] „Bild platzieren …“ mit einem JPG aus „Fotos“ (kein HEIC: WebKit unter macOS 12 liest HEIC nicht); „Exportieren als …“ (⇧⌥⌘W) PNG und JPG, „Im Finder zeigen“ öffnet `Export/`.
+- [ ] Im Projektordner liegen `bild.json` und `Ebenen/<ID>.png`; ⌘S legt eine Version an, „Ältere Version …“ holt sie samt Pixeln zurück.
+
 ## Plattform-Punkte
 
 Nur auf dem Mac prüfbar (im Linux-Container und in Playwright nicht abgedeckt):

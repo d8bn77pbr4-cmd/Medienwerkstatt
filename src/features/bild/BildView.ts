@@ -374,15 +374,6 @@ export class BildView {
       }
     }
     if (s.crop && s.tool === 'crop') this.drawCrop(ctx, v, s.crop);
-    if (s.editing) {
-      const b = compositor().layout(s.editing.draft).box;
-      this.docPath(ctx, v);
-      ctx.lineWidth = 1 / v.zoom;
-      ctx.setLineDash([3 / v.zoom, 3 / v.zoom]);
-      ctx.strokeStyle = 'rgba(122,162,255,0.9)';
-      ctx.strokeRect(b.x - 2 / v.zoom, b.y, Math.max(b.w, 1) + 4 / v.zoom, b.h);
-      ctx.setLineDash([]);
-    }
     // Pinselspitze am Zeiger
     if ((tool === 'brush' || tool === 'eraser') && this.pointer) {
       const size = tool === 'brush' ? s.brush.size : s.eraser.size;

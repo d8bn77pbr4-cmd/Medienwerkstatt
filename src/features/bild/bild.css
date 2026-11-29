@@ -56,6 +56,7 @@
   background: transparent; resize: none; overflow: hidden; white-space: pre; caret-color: #7aa2ff;
 }
 .werkstatt textarea.bild-text-edit { background: transparent; border: 0; border-radius: 0; padding: 0; min-height: 0; width: auto; }
+.bild-text-edit:focus, .bild-text-edit:focus-visible { outline: 1px dashed #7aa2ff; outline-offset: 2px; }
 
 /* Bedienfelder */
 .bild-side { min-height: 0; display: flex; flex-direction: column; background: var(--surface); border-left: 1px solid var(--line); }
