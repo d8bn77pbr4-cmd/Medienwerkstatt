@@ -2,13 +2,14 @@ import { create } from 'zustand';
 import { getBackend } from '../backend';
 import type { Backend } from '../backend/Backend';
 import type { VersionInfo } from '../backend/types';
-import { newBildDoc, sanitizeBildDoc } from '../domain/bild/doc';
+import { maskFile, maskKey, newBildDoc, sanitizeBildDoc } from '../domain/bild/doc';
+import { maskEmpty, type Mask } from '../domain/bild/mask';
 import { BildHistory, TILE, changedTiles, type PixelPatch, type Tile } from '../domain/bild/history';
 import { layerFile, type BildDoc, type Rect } from '../domain/bild/types';
 import { base64ToBytes } from '../domain/bild/version';
 import { folderOf, type BildProject } from '../domain/projects';
 import { uuid } from '../domain/uuid';
-import { CanvasPixels, MemoryPixels, hasCanvas2d, type LayerPixels } from './bildPixels';
+import { CanvasPixels, MemoryPixels, fillGray, hasCanvas2d, type LayerPixels } from './bildPixels';
 
 export const BILD_SAVE_DEBOUNCE_MS = 2000;
 export const BILD_SWITCH_ERROR = 'Wechsel nicht möglich – Bild konnte nicht gespeichert werden';
@@ -27,6 +28,8 @@ export interface BildStore {
   stepIndex: number;
   canUndo: boolean;
   canRedo: boolean;
+  /** Auswahl (Teil des Protokolls: Rückgängig stellt sie wieder her); nicht gespeichert. */
+  selection: Mask | null;
   /** Zählt hoch, wenn sich Pixel einer Ebene ändern (Zusammensetzen, Miniaturen). */
   pixelRev: number;
   saveError: boolean;
@@ -49,9 +52,11 @@ export interface BildStore {
    * Neuer Protokollschritt mit Dokumentstand `doc`. `patches` = Vorher-Kacheln geänderter Pixel, `touched` = Ebenen, deren Pixel
    * sich geändert haben (werden gesichert). `coalesce`: eine Geste (Regler) bleibt ein Schritt.
    */
-  commit(label: string, doc: BildDoc, opts?: { patches?: PixelPatch[]; touched?: string[]; coalesce?: string }): void;
-  /** Pixel einer Ebene im Rechteck `r` (Ebenen-Koordinaten) ersetzen, als Schritt mit Vorher-Kacheln. */
-  paintRect(label: string, layerId: string, r: Rect, data: Uint8ClampedArray, doc?: BildDoc): boolean;
+  commit(label: string, doc: BildDoc, opts?: { patches?: PixelPatch[]; touched?: string[]; coalesce?: string; selection?: Mask | null }): void;
+  /** Auswahl setzen (eigener Protokollschritt, z. B. „Auswahl aufheben“); `null` hebt auf. */
+  setSelection(label: string, m: Mask | null): void;
+  /** Pixel einer Ebene im Rechteck `r` (Ebenen-Koordinaten) ersetzen, als Schritt mit Vorher-Kacheln. `before`: Schritte davor (z. B. Ebene vergrößert). */
+  paintRect(label: string, layerId: string, r: Rect, data: Uint8ClampedArray, doc?: BildDoc, before?: PixelPatch[]): boolean;
   /** Aktive Ebene wählen (kein eigener Protokollschritt, wie in Photoshop). */
   select(layerId: string | null): void;
   endGesture(): void;
@@ -102,6 +107,7 @@ export function markPixels(id: string): void {
 const pixelDirty = (id: string) => (layerRev.get(id) ?? 0) !== (savedRev.get(id) ?? -1);
 
 const EMPTY = {
+  selection: null as Mask | null,
   status: 'idle' as BildStatus,
   project: null,
   dir: null,
@@ -132,19 +138,39 @@ async function loadLayers(b: Backend, dir: string, doc: BildDoc, px: LayerPixels
   const failed: string[] = [];
   await Promise.all(
     doc.layers.map(async (l) => {
+      if (l.mask) {
+        // Maske: Graustufen-PNG; fehlt sie, ist die Ebene ganz sichtbar (weiß).
+        const key = maskKey(l.id);
+        let mb: Uint8Array | null = null;
+        try {
+          mb = await b.readImageFile(`${dir}/${maskFile(l.id)}`);
+        } catch {
+          failed.push(`Maske von „${l.name}“`);
+        }
+        let ok = false;
+        if (mb) {
+          try {
+            await px.decode(key, mb, l.mask.w, l.mask.h);
+            ok = true;
+          } catch {
+            failed.push(`Maske von „${l.name}“`);
+          }
+        }
+        if (!ok) fillGray(px, key, l.mask.w, l.mask.h, 255);
+      }
       if (l.kind !== 'pixel') return;
       let bytes: Uint8Array | null = null;
       try {
         bytes = await b.readImageFile(`${dir}/${layerFile(l.id)}`);
       } catch {
-        failed.push(l.name);
+        failed.push(`Ebene „${l.name}“`);
       }
       if (bytes) {
         try {
           await px.decode(l.id, bytes, l.width, l.height);
           return;
         } catch {
-          failed.push(l.name);
+          failed.push(`Ebene „${l.name}“`);
         }
       }
       px.create(l.id, l.width, l.height);
@@ -153,8 +179,11 @@ async function loadLayers(b: Backend, dir: string, doc: BildDoc, px: LayerPixels
   return failed;
 }
 
-const warningFor = (names: string[]) =>
-  names.length ? `${names.length === 1 ? `Die Ebene „${names[0]}“ ließ sich` : `${names.length} Ebenen ließen sich`} nicht lesen und ist leer.` : null;
+const warningFor = (names: string[]) => {
+  if (!names.length) return null;
+  if (names.length > 1) return `${names.length} Ebenen oder Masken ließen sich nicht lesen und sind zurückgesetzt (leer bzw. ganz sichtbar).`;
+  return names[0].startsWith('Maske') ? `Die ${names[0]} ließ sich nicht lesen; die Ebene ist ganz sichtbar.` : `Die ${names[0]} ließ sich nicht lesen und ist leer.`;
+};
 
 export const useBild = create<BildStore>()((set, get) => {
   const doFlush = async (): Promise<void> => {
@@ -167,11 +196,19 @@ export const useBild = create<BildStore>()((set, get) => {
     try {
       // Erst die geänderten Pixelebenen, dann das Dokument: `bild.json` verweist nie auf ein ungeschriebenes PNG einer neuen Ebene.
       for (const l of doc.layers) {
-        if (l.kind !== 'pixel' || !pixelDirty(l.id) || !px.has(l.id)) continue;
-        const rev = layerRev.get(l.id) ?? 0;
-        const png = await px.encodePng(l.id);
-        await b.writeFile(dir, layerFile(l.id), png);
-        savedRev.set(l.id, rev);
+        if (l.kind === 'pixel' && pixelDirty(l.id) && px.has(l.id)) {
+          const rev = layerRev.get(l.id) ?? 0;
+          const png = await px.encodePng(l.id);
+          await b.writeFile(dir, layerFile(l.id), png);
+          savedRev.set(l.id, rev);
+        }
+        const mk = maskKey(l.id);
+        if (l.mask && pixelDirty(mk) && px.has(mk)) {
+          const rev = layerRev.get(mk) ?? 0;
+          const png = await px.encodePng(mk);
+          await b.writeFile(dir, maskFile(l.id), png);
+          savedRev.set(mk, rev);
+        }
       }
       await b.saveBild(dir, doc);
       if (get().dir !== dir) return;
@@ -205,6 +242,7 @@ export const useBild = create<BildStore>()((set, get) => {
       stepIndex: history.index,
       canUndo: history.canUndo,
       canRedo: history.canRedo,
+      selection: history.selection,
       ...(pixelsChanged ? { pixelRev: get().pixelRev + 1 } : {}),
     });
     scheduleSave();
@@ -253,6 +291,10 @@ export const useBild = create<BildStore>()((set, get) => {
     if (token !== openToken) return;
     if (created) for (const l of doc.layers) if (l.kind === 'pixel') px.create(l.id, l.width, l.height);
     for (const l of doc.layers) {
+      if (l.mask) {
+        layerRev.set(maskKey(l.id), 0);
+        if (!created) savedRev.set(maskKey(l.id), 0);
+      }
       if (l.kind !== 'pixel') continue;
       layerRev.set(l.id, 0);
       // Neu angelegt: beim ersten Sichern schreiben. Nicht lesbare Ebenen bleiben auf der Platte, bis du darauf malst.
@@ -338,14 +380,27 @@ export const useBild = create<BildStore>()((set, get) => {
       if (!history) return;
       const touched = new Set([...(opts.touched ?? []), ...(opts.patches ?? []).map((p) => p.layerId)]);
       for (const id of touched) markPixels(id);
-      if (opts.coalesce && gesture === opts.coalesce && history.canUndo) history.replace(doc, opts.patches);
-      else history.push(label, doc, opts.patches);
+      if (opts.coalesce && gesture === opts.coalesce && history.canUndo) history.replace(doc, opts.patches, opts.selection);
+      else history.push(label, doc, opts.patches, opts.selection);
       gesture = opts.coalesce ?? null;
       collectGarbage();
       sync(touched.size > 0);
     },
 
-    paintRect(label, layerId, r, data, doc) {
+    setSelection(label, m) {
+      const next = m && !maskEmpty(m) ? m : null;
+      if (!history) {
+        set({ selection: next });
+        return;
+      }
+      if (history.selection === next) return;
+      gesture = null;
+      history.push(label, history.present, [], next);
+      collectGarbage();
+      sync(false);
+    },
+
+    paintRect(label, layerId, r, data, doc, prior = []) {
       const px = pixels;
       const cur = get().doc;
       if (!history || !px || !cur || !px.has(layerId)) return false;
@@ -368,8 +423,8 @@ export const useBild = create<BildStore>()((set, get) => {
       }
       px.write(layerId, r, data);
       const changed = changedTiles(tiles, (t) => px.read(layerId, t));
-      if (!changed.length && (!doc || doc === cur)) return false;
-      get().commit(label, doc ?? cur, { patches: [{ layerId, tiles: changed }], touched: [layerId] });
+      if (!changed.length && (!doc || doc === cur) && !prior.length) return false;
+      get().commit(label, doc ?? cur, { patches: [...prior, { layerId, tiles: changed }], touched: [layerId] });
       return true;
     },
 
@@ -451,13 +506,14 @@ export const useBild = create<BildStore>()((set, get) => {
       // Ebenen der Version erst in einen eigenen Speicher dekodieren: Scheitert etwas, bleibt der aktuelle Stand unberührt.
       const staged = new Map<string, Uint8Array>();
       for (const l of version.doc.layers) {
-        if (l.kind !== 'pixel') continue;
-        const b64 = version.layers[l.id];
-        if (b64) {
-          try {
-            staged.set(l.id, base64ToBytes(b64));
-          } catch {
-            throw new Error('Diese Version ist beschädigt. Es wurde nichts verändert.');
+        for (const key of [l.kind === 'pixel' ? l.id : null, l.mask ? maskKey(l.id) : null]) {
+          const b64 = key ? version.layers[key] : null;
+          if (key && b64) {
+            try {
+              staged.set(key, base64ToBytes(b64));
+            } catch {
+              throw new Error('Diese Version ist beschädigt. Es wurde nichts verändert.');
+            }
           }
         }
       }
@@ -471,6 +527,21 @@ export const useBild = create<BildStore>()((set, get) => {
       savedRev.clear();
       const failed: string[] = [];
       for (const l of version.doc.layers) {
+        if (l.mask) {
+          const mk = maskKey(l.id);
+          const mb = staged.get(mk);
+          let mok = false;
+          if (mb) {
+            try {
+              await px.decode(mk, mb, l.mask.w, l.mask.h);
+              mok = true;
+            } catch {
+              failed.push(`Maske von „${l.name}“`);
+            }
+          }
+          if (!mok) fillGray(px, mk, l.mask.w, l.mask.h, 255);
+          markPixels(mk);
+        }
         if (l.kind !== 'pixel') continue;
         const bytes = staged.get(l.id);
         let ok = false;
@@ -479,7 +550,7 @@ export const useBild = create<BildStore>()((set, get) => {
             await px.decode(l.id, bytes, l.width, l.height);
             ok = true;
           } catch {
-            failed.push(l.name);
+            failed.push(`Ebene „${l.name}“`);
           }
         }
         if (!ok) px.create(l.id, l.width, l.height);

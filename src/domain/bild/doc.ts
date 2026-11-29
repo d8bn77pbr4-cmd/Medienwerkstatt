@@ -1,5 +1,7 @@
 import { TITLE_FONTS } from '../render/titles';
-import { BILD_BACKGROUNDS, BILD_MAX_PIXELS, BILD_MAX_SIDE, type BildDoc, type BildSetup, type Guide, type Layer, type LayerBase, type PixelLayer, type Rect, type ShapeLayer, type TextLayer } from './types';
+import { defaultAdjustment, sanitizeAdjustment } from './adjust';
+import { isBlendMode } from './blend';
+import { BILD_BACKGROUNDS, BILD_MAX_PIXELS, BILD_MAX_SIDE, type Adjustment, type AdjustmentLayer, type AdjustmentType, type BildDoc, type BildSetup, type Guide, type Layer, type LayerBase, type LayerMask, type LayerTransform, type PixelLayer, type Rect, type ShapeLayer, type TextLayer } from './types';
 
 /** Kennung: Buchstaben, Ziffern, `-`, `_` (wird Dateiname `Ebenen/<id>.png`; Rust prüft dasselbe). */
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -21,6 +23,16 @@ export function baseLayer(id: string, name: string, x = 0, y = 0): LayerBase {
 export function newPixelLayer(id: string, name: string, width: number, height: number, x = 0, y = 0): PixelLayer {
   return { ...baseLayer(id, name, x, y), kind: 'pixel', width, height };
 }
+
+/** Einstellungsebene mit Standardwerten (oder gegebener Korrektur). */
+export function newAdjustmentLayer(id: string, name: string, type: AdjustmentType, adjustment: Adjustment = defaultAdjustment(type)): AdjustmentLayer {
+  return { ...baseLayer(id, name), kind: 'adjustment', adjustment };
+}
+
+/** Laufzeit-Schlüssel der Maske einer Ebene im Pixel-Speicher und im Protokoll (ein `.` kommt in Ebenen-IDs nicht vor). */
+export const maskKey = (layerId: string): string => `${layerId}.mask`;
+/** Datei der Maske relativ zum Projektordner. */
+export const maskFile = (layerId: string): string => `Ebenen/${layerId}.mask.png`;
 
 export function newTextLayer(id: string, name: string, x: number, y: number, o: Partial<TextLayer> = {}): TextLayer {
   return {
@@ -136,6 +148,7 @@ export function setActive(doc: BildDoc, id: string | null): BildDoc {
 
 /** Rahmen einer Ebene im Dokument (Text: ohne gemessene Breite nur Höhe; Breite liefert das Layout). */
 export function layerRect(l: Layer, textWidth = 0): Rect {
+  if (l.kind === 'adjustment') return { x: l.x, y: l.y, w: 0, h: 0 };
   if (l.kind === 'text') {
     const lines = Math.max(1, l.text.split('\n').length);
     const h = l.size * l.lineHeight * lines;
@@ -155,11 +168,30 @@ function base(raw: Record<string, unknown>): LayerBase | null {
     visible: raw.visible !== false,
     locked: raw.locked === true,
     opacity: clamp(finite(raw.opacity, 1), 0, 1),
-    blendMode: 'normal',
-    mask: null,
+    blendMode: isBlendMode(raw.blendMode) ? raw.blendMode : 'normal',
+    mask: cleanMask(raw.mask),
     x: finite(raw.x, 0),
     y: finite(raw.y, 0),
   };
+}
+
+function cleanMask(raw: unknown): LayerMask | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const m = raw as Record<string, unknown>;
+  const w = m.w;
+  const h = m.h;
+  if (typeof w !== 'number' || typeof h !== 'number' || !Number.isInteger(w) || !Number.isInteger(h) || w < 1 || h < 1 || w > BILD_MAX_SIDE || h > BILD_MAX_SIDE) return null;
+  return { enabled: m.enabled !== false, ox: Math.round(finite(m.ox, 0)), oy: Math.round(finite(m.oy, 0)), w, h };
+}
+
+function cleanTransform(raw: unknown): LayerTransform | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const t = raw as Record<string, unknown>;
+  const sx = clamp(finite(t.sx, 1), -100, 100);
+  const sy = clamp(finite(t.sy, 1), -100, 100);
+  const rot = clamp(finite(t.rot, 0), -3600, 3600);
+  if (sx === 1 && sy === 1 && rot === 0) return undefined;
+  return { sx: sx === 0 ? 1 : sx, sy: sy === 0 ? 1 : sy, rot };
 }
 
 const posInt = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= BILD_MAX_SIDE;
@@ -173,9 +205,15 @@ function sanitizeLayer(raw: unknown): Layer | null {
     if (!posInt(r.width) || !posInt(r.height)) return null;
     return { ...b, kind: 'pixel', width: r.width, height: r.height };
   }
+  if (r.kind === 'adjustment') {
+    const adjustment = sanitizeAdjustment(r.adjustment);
+    return adjustment ? { ...b, kind: 'adjustment', adjustment } : null;
+  }
   if (r.kind === 'text') {
+    const tf = cleanTransform(r.tf);
     return {
       ...b,
+      ...(tf ? { tf } : {}),
       kind: 'text',
       text: typeof r.text === 'string' ? r.text : '',
       font: typeof r.font === 'string' && r.font.trim() !== '' ? r.font : DEFAULT_FONT,
@@ -189,8 +227,10 @@ function sanitizeLayer(raw: unknown): Layer | null {
   }
   if (r.kind === 'shape') {
     if (!posInt(r.width) || !posInt(r.height)) return null;
+    const tf = cleanTransform(r.tf);
     return {
       ...b,
+      ...(tf ? { tf } : {}),
       kind: 'shape',
       shape: r.shape === 'ellipse' ? 'ellipse' : 'rect',
       width: r.width,

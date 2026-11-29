@@ -3,19 +3,24 @@ import { BRUSH_MAX, BRUSH_MIN } from '../../domain/bild/brush';
 import { DEFAULT_FONT } from '../../domain/bild/doc';
 import type { GradientKind } from '../../domain/bild/gradient';
 import { maskEdges, maskEmpty, type Edge, type Mask, type MaskMode } from '../../domain/bild/mask';
-import type { Rect, ShapeKind, TextAlign, TextLayer } from '../../domain/bild/types';
+import type { TransformState } from '../../domain/bild/transform';
+import type { AdjustmentType, Rect, ShapeKind, TextAlign, TextLayer } from '../../domain/bild/types';
+import { useBild } from '../../state/bildStore';
 import { fitView, type View } from './view';
 
-export type BildTool = 'move' | 'marquee' | 'lasso' | 'brush' | 'eraser' | 'fill' | 'text' | 'shape' | 'crop' | 'eyedropper' | 'hand' | 'zoom';
+export type BildTool = 'move' | 'marquee' | 'lasso' | 'wand' | 'brush' | 'eraser' | 'stamp' | 'fill' | 'text' | 'shape' | 'crop' | 'eyedropper' | 'hand' | 'zoom';
 export type MarqueeShape = 'rect' | 'ellipse';
 export type FillMode = 'fill' | 'gradient';
 export type PaintOptions = { size: number; hardness: number; opacity: number; flow: number };
+/** Sitzung „Frei transformieren“ (⌘T): Zustand beim Start, jetzt und ob das Seitenverhältnis bei Zahleneingaben gehalten wird. */
+export type TransformSession = { layerId: string; kind: 'pixel' | 'text' | 'shape'; start: TransformState; cur: TransformState; keep: boolean };
 export type TextOptions = { font: string; size: number; bold: boolean; italic: boolean; align: TextAlign; lineHeight: number };
 
 /** Text in Bearbeitung: neue Ebene (`layerId` null) oder vorhandene; `draft` ist der aktuelle Stand im Eingabefeld. */
 export type TextEdit = { layerId: string | null; draft: TextLayer };
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const PAINT: PaintOptions = { size: 30, hardness: 0.8, opacity: 1, flow: 1 };
 
 export interface BildUi {
   tool: BildTool;
@@ -25,6 +30,23 @@ export interface BildUi {
   brush: PaintOptions;
   eraser: PaintOptions;
   fill: { tolerance: number; contiguous: boolean; opacity: number };
+  /** Zauberstab: Toleranz (0–255), „Benachbart“, „Alle Ebenen aufnehmen“. */
+  wand: { tolerance: number; contiguous: boolean; sampleAll: boolean };
+  /** Kopierstempel: Größe, Härte, Deckkraft; „Ausgerichtet“ hält den Versatz zwischen den Strichen. */
+  stamp: PaintOptions & { aligned: boolean };
+  /** Freistellen: „Ausgeschnittene Pixel löschen“. */
+  cropDelete: boolean;
+  /** Ebene, deren Maske gerade bearbeitet wird (Maskenminiatur gewählt), sonst `null`. */
+  maskTarget: string | null;
+  /** Ebene, deren Maske allein angezeigt wird (⌥-Klick auf die Miniatur). */
+  maskSolo: string | null;
+  transform: TransformSession | null;
+  /** Direkte Korrektur (⌘L, ⌘M, ⌘U), die als Dialog offen ist. */
+  adjustDialog: AdjustmentType | null;
+  /** Quelle des Kopierstempels (⌥-Klick) in Dokumentkoordinaten. */
+  stampSource: { x: number; y: number } | null;
+  /** Dialog für Weiche Kante, Erweitern oder Verkleinern der Auswahl. */
+  selectionDialog: 'feather' | 'grow' | 'shrink' | null;
   gradient: { kind: GradientKind; opacity: number };
   shape: { stroke: string | null; strokeWidth: number; radius: number };
   text: TextOptions;
@@ -50,13 +72,20 @@ export interface BildUi {
   setTool(t: BildTool): void;
   /** ⇧M, ⇧G, ⇧U: zwischen den Werkzeugen einer Gruppe wechseln. */
   cycle(group: 'marquee' | 'fill' | 'shape'): void;
-  setPaint(which: 'brush' | 'eraser', patch: Partial<PaintOptions>): void;
-  set<K extends 'fill' | 'gradient' | 'shape' | 'text'>(key: K, patch: Partial<BildUi[K]>): void;
+  setPaint(which: 'brush' | 'eraser' | 'stamp', patch: Partial<PaintOptions>): void;
+  set<K extends 'fill' | 'gradient' | 'shape' | 'text' | 'wand' | 'stamp'>(key: K, patch: Partial<BildUi[K]>): void;
   setSelectMode(m: MaskMode): void;
   setColor(which: 'fg' | 'bg', hex: string): void;
   resetColors(): void;
   swapColors(): void;
-  setSelection(m: Mask | null): void;
+  /** Auswahl setzen: eigener Protokollschritt (`label`), siehe `useBild.setSelection`. */
+  setSelection(m: Mask | null, label?: string): void;
+  setMaskTarget(id: string | null): void;
+  setMaskSolo(id: string | null): void;
+  setTransform(t: TransformSession | null): void;
+  setAdjustDialog(t: AdjustmentType | null): void;
+  setStampSource(p: { x: number; y: number } | null): void;
+  setSelectionDialog(d: 'feather' | 'grow' | 'shrink' | null): void;
   setView(v: View): void;
   setViewport(vp: { w: number; h: number }): void;
   fit(doc: { width: number; height: number }): void;
@@ -72,8 +101,6 @@ export interface BildUi {
   resetForDoc(): void;
 }
 
-const PAINT: PaintOptions = { size: 30, hardness: 0.8, opacity: 1, flow: 1 };
-
 export const useBildUi = create<BildUi>()((set, get) => ({
   tool: 'brush',
   marquee: 'rect',
@@ -82,6 +109,15 @@ export const useBildUi = create<BildUi>()((set, get) => ({
   brush: { ...PAINT },
   eraser: { ...PAINT, hardness: 1 },
   fill: { tolerance: 32, contiguous: true, opacity: 1 },
+  wand: { tolerance: 32, contiguous: true, sampleAll: false },
+  stamp: { ...PAINT, hardness: 0.8, aligned: true },
+  cropDelete: true,
+  maskTarget: null,
+  maskSolo: null,
+  transform: null,
+  adjustDialog: null,
+  stampSource: null,
+  selectionDialog: null,
   gradient: { kind: 'linear', opacity: 1 },
   shape: { stroke: null, strokeWidth: 4, radius: 0 },
   text: { font: DEFAULT_FONT, size: 72, bold: false, italic: false, align: 'left', lineHeight: 1.2 },
@@ -135,9 +171,26 @@ export const useBildUi = create<BildUi>()((set, get) => ({
   swapColors() {
     set({ fg: get().bg, bg: get().fg });
   },
-  setSelection(m) {
-    if (!m || maskEmpty(m)) set({ selection: null, edges: null });
-    else set({ selection: m, edges: maskEdges(m) });
+  setSelection(m, label = 'Auswahl') {
+    useBild.getState().setSelection(label, m);
+  },
+  setMaskTarget(id) {
+    if (get().maskTarget !== id) set({ maskTarget: id });
+  },
+  setMaskSolo(id) {
+    if (get().maskSolo !== id) set({ maskSolo: id });
+  },
+  setTransform(t) {
+    set({ transform: t });
+  },
+  setAdjustDialog(t) {
+    set({ adjustDialog: t });
+  },
+  setStampSource(p) {
+    set({ stampSource: p });
+  },
+  setSelectionDialog(d) {
+    set({ selectionDialog: d });
   },
   setView(v) {
     set({ view: v });
@@ -174,6 +227,22 @@ export const useBildUi = create<BildUi>()((set, get) => ({
     set({ notice: text });
   },
   resetForDoc() {
-    set({ selection: null, edges: null, crop: null, editing: null, spaceHand: false, notice: null, exportOpen: false, versionsOpen: false, shortcutsOpen: false, colorTarget: null });
+    set({ crop: null, editing: null, spaceHand: false, notice: null, exportOpen: false, versionsOpen: false, shortcutsOpen: false, colorTarget: null, maskTarget: null, maskSolo: null, transform: null, adjustDialog: null, stampSource: null, selectionDialog: null });
   },
 }));
+
+// Die Maske bleibt nur Ziel, solange ihre Ebene aktiv ist und die Maske noch besteht.
+useBild.subscribe((s) => {
+  const id = useBildUi.getState().maskTarget;
+  if (!id) return;
+  const l = s.doc?.layers.find((x) => x.id === id);
+  if (!l?.mask || s.doc?.activeLayerId !== id) useBildUi.setState({ maskTarget: null });
+});
+
+// Die Auswahl gehört zum Protokoll (`useBild`); hier liegt sie samt Umriss für die Ameisen.
+useBild.subscribe((s, prev) => {
+  if (s.selection === prev.selection) return;
+  const m = s.selection;
+  if (!m || maskEmpty(m)) useBildUi.setState({ selection: null, edges: null });
+  else useBildUi.setState({ selection: m, edges: maskEdges(m) });
+});

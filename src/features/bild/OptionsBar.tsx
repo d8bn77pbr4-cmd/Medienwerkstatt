@@ -4,7 +4,8 @@ import { activeLayer, BILD_FONTS } from '../../domain/bild/doc';
 import type { MaskMode } from '../../domain/bild/mask';
 import type { ShapeLayer, TextAlign, TextLayer } from '../../domain/bild/types';
 import { useBild } from '../../state/bildStore';
-import { applyCrop, cancelCrop, cancelText, commitText, setLayer } from './actions';
+import { stateSize, setSize } from '../../domain/bild/transform';
+import { applyCrop, cancelCrop, cancelText, cancelTransform, commitText, commitTransform, setLayer, updateTransform } from './actions';
 import { useBildUi, type TextOptions } from './bildUi';
 import { centered } from './view';
 
@@ -53,7 +54,7 @@ function Toggle({ pressed, label, onClick, children }: { pressed: boolean; label
 }
 
 const MODES: { id: MaskMode; label: string }[] = [
-  { id: 'replace', label: 'Neue Auswahl' },
+  { id: 'replace', label: 'Neu – neue Auswahl' },
   { id: 'add', label: 'Der Auswahl hinzufügen' },
   { id: 'subtract', label: 'Von Auswahl subtrahieren' },
   { id: 'intersect', label: 'Schnittmenge mit Auswahl' },
@@ -73,19 +74,81 @@ function SelectModes() {
 }
 
 function Hint({ children }: { children: ReactNode }) {
-  return <span className="bild-hint">{children}</span>;
+  return (
+    <span className="bild-hint" title={typeof children === 'string' ? children : undefined}>
+      {children}
+    </span>
+  );
 }
 
-function PaintOptions({ which }: { which: 'brush' | 'eraser' }) {
+function PaintOptions({ which }: { which: 'brush' | 'eraser' | 'stamp' }) {
   const o = useBildUi((s) => s[which]);
+  const aligned = useBildUi((s) => s.stamp.aligned);
+  const maskTarget = useBildUi((s) => s.maskTarget);
+  const alignId = useId();
   const set = (patch: Partial<typeof o>) => useBildUi.getState().setPaint(which, patch);
   return (
     <>
       <Num label="Größe" value={o.size} min={1} max={1000} unit="px" onChange={(size) => set({ size })} />
       <Pct label="Härte" value={o.hardness} min={0} onChange={(hardness) => set({ hardness })} />
       <Pct label="Deckkraft" value={o.opacity} onChange={(opacity) => set({ opacity })} />
-      <Pct label="Fluss" value={o.flow} onChange={(flow) => set({ flow })} />
-      <Hint>[ ] Größe · ⇧-Klick: gerade Linie</Hint>
+      {which !== 'stamp' && <Pct label="Fluss" value={(o as { flow: number }).flow} onChange={(flow) => set({ flow })} />}
+      {which === 'stamp' ? (
+        <>
+          <span className="bild-opt">
+            <input id={alignId} type="checkbox" checked={aligned} onChange={(e) => useBildUi.getState().set('stamp', { aligned: e.target.checked })} />
+            <label htmlFor={alignId}>Ausgerichtet</label>
+          </span>
+          <Hint>⌥-Klick wählt die Quelle · dann malen</Hint>
+        </>
+      ) : (
+        <Hint>
+          [ ] Größe · ⇧-Klick: gerade Linie{maskTarget ? ` · auf der Maske: ${which === 'brush' ? 'Vordergrundfarbe als Grauwert (D/X: Schwarz/Weiß)' : 'Hintergrundfarbe als Grauwert'}` : ''}
+        </Hint>
+      )}
+    </>
+  );
+}
+
+/** Optionsleiste während „Frei transformieren“: Breite, Höhe und Winkel als Zahlen, Verhältnis halten, Übernehmen/Abbrechen. */
+function TransformOptions() {
+  const t = useBildUi((s) => s.transform);
+  const keepId = useId();
+  const angleId = useId();
+  if (!t) return null;
+  const z = stateSize(t.cur);
+  return (
+    <>
+      <Num label="B" value={Math.round(z.w * 100) / 100} min={1} max={32000} step={1} unit="px" onChange={(w) => updateTransform(setSize(t.cur, 'w', w, t.keep))} />
+      <Num label="H" value={Math.round(z.h * 100) / 100} min={1} max={32000} step={1} unit="px" onChange={(h) => updateTransform(setSize(t.cur, 'h', h, t.keep))} />
+      <span className="bild-opt">
+        <label htmlFor={angleId}>Winkel</label>
+        <input
+          id={angleId}
+          type="number"
+          min={-180}
+          max={180}
+          step={0.1}
+          value={Math.round(z.angle * 100) / 100}
+          style={{ width: 64 }}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (Number.isFinite(v)) updateTransform({ ...t.cur, rot: Math.min(180, Math.max(-180, v)) });
+          }}
+        />
+        <span className="bild-unit">°</span>
+      </span>
+      <span className="bild-opt">
+        <input id={keepId} type="checkbox" checked={t.keep} onChange={(e) => useBildUi.getState().setTransform({ ...t, keep: e.target.checked })} />
+        <label htmlFor={keepId}>Seitenverhältnis halten</label>
+      </span>
+      <button type="button" className="btn btn-small" onClick={() => commitTransform()} title="Transformation übernehmen (↩)">
+        <Check aria-hidden="true" /> Übernehmen
+      </button>
+      <button type="button" className="btn btn-small" onClick={() => cancelTransform()} title="Abbrechen (Esc)">
+        <X aria-hidden="true" /> Abbrechen
+      </button>
+      <Hint>Griffe ziehen: skalieren (⇧ kehrt „Seitenverhältnis“ um, ⌥ von der Mitte) · außerhalb ziehen: drehen (⇧ in 15°-Schritten) · innen: verschieben</Hint>
     </>
   );
 }
@@ -218,12 +281,25 @@ export function OptionsBar() {
   const fill = useBildUi((s) => s.fill);
   const gradient = useBildUi((s) => s.gradient);
   const crop = useBildUi((s) => s.crop);
+  const cropDelete = useBildUi((s) => s.cropDelete);
+  const wand = useBildUi((s) => s.wand);
+  const transforming = useBildUi((s) => s.transform !== null);
   const doc = useBild((s) => s.doc);
   const contigId = useId();
+  const wandContigId = useId();
+  const wandAllId = useId();
+  const cropDelId = useId();
   let content: ReactNode = null;
+  if (transforming) {
+    return (
+      <div className="bild-options" role="toolbar" aria-label="Werkzeugoptionen: Frei transformieren">
+        <TransformOptions />
+      </div>
+    );
+  }
   switch (tool) {
     case 'move':
-      content = <Hint>Ziehen verschiebt die aktive Ebene · Pfeiltasten 1 px, mit ⇧ 10 px</Hint>;
+      content = <Hint>Ziehen verschiebt die aktive Ebene (mit Auswahl: nur die ausgewählten Pixel) · Pfeiltasten 1 px, mit ⇧ 10 px · ⌘T Frei transformieren</Hint>;
       break;
     case 'marquee':
       content = (
@@ -237,7 +313,7 @@ export function OptionsBar() {
               Ellipse
             </Toggle>
           </span>
-          <Hint>⇧ Quadrat bzw. Kreis · ⌥ aus der Mitte · ⌘D Auswahl aufheben</Hint>
+          <Hint>⇧ vor dem Ziehen: hinzufügen, ⌥: abziehen · währenddessen ⇧ Quadrat bzw. Kreis, ⌥ aus der Mitte · ⌘D aufheben</Hint>
         </>
       );
       break;
@@ -249,8 +325,26 @@ export function OptionsBar() {
         </>
       );
       break;
+    case 'wand':
+      content = (
+        <>
+          <SelectModes />
+          <Num label="Toleranz" value={wand.tolerance} min={0} max={255} onChange={(tolerance) => useBildUi.getState().set('wand', { tolerance })} />
+          <span className="bild-opt">
+            <input id={wandContigId} type="checkbox" checked={wand.contiguous} onChange={(e) => useBildUi.getState().set('wand', { contiguous: e.target.checked })} />
+            <label htmlFor={wandContigId}>Benachbart</label>
+          </span>
+          <span className="bild-opt">
+            <input id={wandAllId} type="checkbox" checked={wand.sampleAll} onChange={(e) => useBildUi.getState().set('wand', { sampleAll: e.target.checked })} />
+            <label htmlFor={wandAllId}>Alle Ebenen aufnehmen</label>
+          </span>
+          <Hint>Klick wählt Bereiche ähnlicher Farbe · ⇧ hinzufügen · ⌥ abziehen</Hint>
+        </>
+      );
+      break;
     case 'brush':
     case 'eraser':
+    case 'stamp':
       content = <PaintOptions which={tool} />;
       break;
     case 'fill':
@@ -310,6 +404,10 @@ export function OptionsBar() {
           <button type="button" className="btn btn-small" onClick={() => cancelCrop()} title="Zurücksetzen (Esc)">
             <X aria-hidden="true" /> Abbrechen
           </button>
+          <span className="bild-opt">
+            <input id={cropDelId} type="checkbox" checked={cropDelete} onChange={(e) => useBildUi.setState({ cropDelete: e.target.checked })} />
+            <label htmlFor={cropDelId}>Ausgeschnittene Pixel löschen</label>
+          </span>
           <Hint>Griffe ziehen oder neuen Rahmen aufziehen · ⇧ Seitenverhältnis · ↩ anwenden · Esc abbrechen</Hint>
         </>
       );

@@ -1,13 +1,18 @@
-import { Copy, Eye, EyeOff, Layers, Lock, LockOpen, Plus, Trash2 } from 'lucide-react';
+import { Contrast, Copy, Eye, EyeOff, Layers, Lock, LockOpen, Plus, SlidersHorizontal, Trash2, VenetianMask } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { activeLayer } from '../../domain/bild/doc';
+import { ADJUSTMENT_LABELS, ADJUSTMENT_TYPES } from '../../domain/bild/adjust';
+import { BLEND_MODES, isBlendMode } from '../../domain/bild/blend';
+import { activeLayer, maskKey } from '../../domain/bild/doc';
 import type { Layer } from '../../domain/bild/types';
-import { useBild } from '../../state/bildStore';
-import { deleteLayer, duplicateLayer, flatten, moveLayerTo, newLayer, setLayer } from './actions';
+import { bildPixels, useBild } from '../../state/bildStore';
+import { addAdjustmentLayer, addMask, deleteLayer, deleteMask, duplicateLayer, flatten, moveLayerTo, newLayer, setLayer, setMaskSolo, toggleMask } from './actions';
+import { useBildUi } from './bildUi';
+import { drawRaster } from './compositor';
+import { PopupMenu } from './PopupMenu';
 import { compositor } from './runtime';
 
 const THUMB = 36;
-const KIND: Record<Layer['kind'], string> = { pixel: 'Pixelebene', text: 'Textebene', shape: 'Formebene' };
+const KIND: Record<Layer['kind'], string> = { pixel: 'Pixelebene', text: 'Textebene', shape: 'Formebene', adjustment: 'Einstellungsebene' };
 
 /** Miniatur einer Ebene (eingepasst, mit Schachbrett), neu gezeichnet bei jeder Änderung der Ebene oder ihrer Pixel. */
 function Thumb({ layer, docW, docH }: { layer: Layer; docW: number; docH: number }) {
@@ -16,7 +21,7 @@ function Thumb({ layer, docW, docH }: { layer: Layer; docW: number; docH: number
   useEffect(() => {
     const c = ref.current;
     const ctx = c?.getContext('2d');
-    if (!c || !ctx) return;
+    if (!c || !ctx || layer.kind === 'adjustment') return;
     const k = Math.min(THUMB / docW, THUMB / docH);
     const w = Math.max(1, Math.round(docW * k));
     const h = Math.max(1, Math.round(docH * k));
@@ -27,9 +32,59 @@ function Thumb({ layer, docW, docH }: { layer: Layer; docW: number; docH: number
       ctx.fillRect(x, y, 4, 4);
     }
     const r = compositor().raster(layer);
-    if (r) ctx.drawImage(r.source, r.x * k, r.y * k, r.w * k, r.h * k);
+    if (r) drawRaster(ctx, r, k);
   }, [layer, pixelRev, docW, docH]);
+  if (layer.kind === 'adjustment') {
+    return (
+      <span className="bild-thumb bild-thumb-adj" aria-hidden="true">
+        {layer.adjustment.type === 'brightnessContrast' ? <Contrast /> : <SlidersHorizontal />}
+      </span>
+    );
+  }
   return <canvas ref={ref} className="bild-thumb" aria-hidden="true" />;
+}
+
+/** Miniatur der Ebenenmaske (Graustufen, eingepasst). Klick wählt die Maske zum Malen, ⇧-Klick schaltet sie aus, ⌥-Klick zeigt sie allein. */
+function MaskThumb({ layer, docW, docH }: { layer: Layer; docW: number; docH: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const pixelRev = useBild((s) => s.pixelRev);
+  const target = useBildUi((s) => s.maskTarget === layer.id);
+  const solo = useBildUi((s) => s.maskSolo === layer.id);
+  const m = layer.mask;
+  useEffect(() => {
+    const c = ref.current;
+    const ctx = c?.getContext('2d');
+    const raw = bildPixels().canvas(maskKey(layer.id));
+    if (!c || !ctx || !m) return;
+    const k = Math.min(THUMB / docW, THUMB / docH);
+    c.width = Math.max(1, Math.round(docW * k));
+    c.height = Math.max(1, Math.round(docH * k));
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    if (raw) ctx.drawImage(raw, (layer.x + m.ox) * k, (layer.y + m.oy) * k, m.w * k, m.h * k);
+  }, [layer, m, pixelRev, docW, docH]);
+  if (!m) return null;
+  return (
+    <button
+      type="button"
+      className={`bild-maskthumb${target ? ' is-target' : ''}${m.enabled ? '' : ' is-off'}`}
+      aria-pressed={target}
+      aria-label={`Ebenenmaske von „${layer.name}“${m.enabled ? '' : ' (deaktiviert)'}${solo ? ' (wird allein gezeigt)' : ''}`}
+      title="Klick: Maske bearbeiten · ⇧-Klick: Maske ein-/ausschalten · ⌥-Klick: Maske allein zeigen"
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        useBild.getState().select(layer.id);
+        if (e.shiftKey) toggleMask(layer.id);
+        else if (e.altKey) setMaskSolo(solo ? null : layer.id);
+        else {
+          useBildUi.getState().setMaskTarget(layer.id);
+          if (solo) setMaskSolo(null);
+        }
+      }}
+    >
+      <canvas ref={ref} aria-hidden="true" />
+    </button>
+  );
 }
 
 function NameEditor({ layer, onDone }: { layer: Layer; onDone(): void }) {
@@ -75,6 +130,7 @@ export function LayersPanel() {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const rows = useRef(new Map<string, HTMLLIElement>());
+  const maskTarget = useBildUi((s) => s.maskTarget);
   if (!doc) return null;
   const active = activeLayer(doc);
   const shown = [...doc.layers].reverse();
@@ -116,6 +172,21 @@ export function LayersPanel() {
         <h2 id="bild-layers-h" className="ws-h">
           <Layers aria-hidden="true" /> Ebenen
         </h2>
+      </div>
+      <div className="bild-layer-blend">
+        <label htmlFor="bild-fuellmethode">Füllmethode</label>
+        <select
+          id="bild-fuellmethode"
+          disabled={!active || active.kind === 'adjustment'}
+          value={active?.blendMode ?? 'normal'}
+          onChange={(e) => active && isBlendMode(e.target.value) && setLayer(active.id, { blendMode: e.target.value }, 'Füllmethode')}
+        >
+          {BLEND_MODES.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.label}
+            </option>
+          ))}
+        </select>
       </div>
       <div className="bild-layer-opacity">
         <label htmlFor="bild-deckkraft">Deckkraft</label>
@@ -161,7 +232,17 @@ export function LayersPanel() {
               >
                 {l.visible ? <Eye aria-hidden="true" /> : <EyeOff aria-hidden="true" />}
               </button>
-              <Thumb layer={l} docW={doc.width} docH={doc.height} />
+              <span
+                className="bild-thumbwrap"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => {
+                  useBild.getState().select(l.id);
+                  useBildUi.getState().setMaskTarget(null);
+                }}
+              >
+                <Thumb layer={l} docW={doc.width} docH={doc.height} />
+              </span>
+              <MaskThumb layer={l} docW={doc.width} docH={doc.height} />
               {renaming === l.id ? (
                 <NameEditor layer={l} onDone={() => setRenaming(null)} />
               ) : (
@@ -196,13 +277,39 @@ export function LayersPanel() {
         </ul>
       )}
       <div className="bild-panel-foot">
+        <button
+          type="button"
+          className="bild-icon"
+          aria-label="Ebenenmaske hinzufügen"
+          title="Maske hinzufügen (mit Auswahl: aus der Auswahl) · ⌥-Klick: schwarze Maske, alles verdeckt"
+          disabled={!active || !!active.mask}
+          onClick={(e) => addMask(e.altKey)}
+        >
+          <VenetianMask aria-hidden="true" />
+        </button>
+        <PopupMenu
+          label="Neue Füll- oder Einstellungsebene"
+          up
+          title="Neue Füll- oder Einstellungsebene"
+          className="bild-menu-icon"
+          entries={ADJUSTMENT_TYPES.map((t) => ({ kind: 'item' as const, label: ADJUSTMENT_LABELS[t], onSelect: () => addAdjustmentLayer(t) }))}
+        >
+          <Contrast aria-hidden="true" />
+        </PopupMenu>
         <button type="button" className="bild-icon" aria-label="Neue Ebene (⇧⌘N)" title="Neue Ebene (⇧⌘N)" onClick={() => newLayer()}>
           <Plus aria-hidden="true" />
         </button>
         <button type="button" className="bild-icon" aria-label="Ebene duplizieren (⌘J)" title="Ebene duplizieren (⌘J)" disabled={!active} onClick={() => duplicateLayer()}>
           <Copy aria-hidden="true" />
         </button>
-        <button type="button" className="bild-icon" aria-label="Ebene löschen" title="Ebene löschen" disabled={!active} onClick={() => deleteLayer()}>
+        <button
+          type="button"
+          className="bild-icon"
+          aria-label={active?.mask && maskTarget === active.id ? 'Ebenenmaske löschen' : 'Ebene löschen'}
+          title="Ebene löschen (mit gewählter Maske: Maske löschen)"
+          disabled={!active}
+          onClick={() => (active?.mask && maskTarget === active.id ? deleteMask() : deleteLayer())}
+        >
           <Trash2 aria-hidden="true" />
         </button>
         <button type="button" className="btn btn-small" disabled={doc.layers.length === 0} onClick={() => flatten()} title="Alle sichtbaren Ebenen zu einer Pixelebene">

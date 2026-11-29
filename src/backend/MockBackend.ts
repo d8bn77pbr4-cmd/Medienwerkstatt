@@ -275,9 +275,13 @@ export class MockBackend implements Backend {
     if (!doc) throw { code: 'io', message: 'Kein gespeichertes Bild' };
     const layers: Record<string, string> = {};
     for (const l of doc.layers) {
-      if (l.kind !== 'pixel') continue;
-      const bytes = this.fileBytes(`${dir}/Ebenen/${l.id}.png`);
-      if (bytes) layers[l.id] = bytesToBase64(bytes);
+      if (l.kind === 'pixel') {
+        const bytes = this.fileBytes(`${dir}/Ebenen/${l.id}.png`);
+        if (bytes) layers[l.id] = bytesToBase64(bytes);
+      }
+      // Masken liegen unter `<id>.mask`, wie in der Versionsdatei des Backends.
+      const mask = l.mask ? this.fileBytes(`${dir}/Ebenen/${l.id}.mask.png`) : null;
+      if (mask) layers[`${l.id}.mask`] = bytesToBase64(mask);
     }
     const map = this.projectVersions.get(dir) ?? new Map<string, StoredVersion>();
     this.projectVersions.set(dir, map);

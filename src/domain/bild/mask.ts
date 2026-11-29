@@ -204,3 +204,123 @@ export function clearMasked(rgba: Uint8ClampedArray, sel: Uint8Array): void {
 export function keepMasked(rgba: Uint8ClampedArray, sel: Uint8Array): void {
   for (let i = 0; i < sel.length; i++) rgba[i * 4 + 3] = Math.round((rgba[i * 4 + 3] * sel[i]) / 255);
 }
+
+// ---------- Auswahl ändern (Teil E) ----------
+
+/** Auswahl umkehren (⇧⌘I). */
+export function invertMask(m: Mask): Mask {
+  const out = emptyMask(m.w, m.h);
+  for (let i = 0; i < m.data.length; i++) out.data[i] = 255 - m.data[i];
+  return out;
+}
+
+/** Eine Zeile bzw. Spalte mit gleitendem Fenster glätten (Mittelwert über 2·`r`+1 Werte, Rand = Wert 0). */
+function boxPass(src: Uint8Array, dst: Uint8Array, len: number, count: number, stride: number, step: number, r: number): void {
+  const size = r * 2 + 1;
+  for (let line = 0; line < count; line++) {
+    const base = line * stride;
+    let sum = 0;
+    for (let i = 0; i < r && i < len; i++) sum += src[base + i * step];
+    for (let i = 0; i < len; i++) {
+      const add = i + r;
+      if (add < len) sum += src[base + add * step];
+      const del = i - r - 1;
+      if (del >= 0) sum -= src[base + del * step];
+      dst[base + i * step] = Math.round(sum / size);
+    }
+  }
+}
+
+/**
+ * Weiche Kante (⇧F6): Auswahl um `radius` Pixel weichzeichnen. Näherung eines Gauß-Filters durch dreimaliges Mittelwertfenster
+ * je Richtung; die Kante läuft über etwa `radius` Pixel nach beiden Seiten aus.
+ */
+export function featherMask(m: Mask, radius: number): Mask {
+  const r = Math.round(radius);
+  if (r < 1) return m;
+  // Dreifaches Fenster der Breite 2·k+1 hat die Streuung ≈ k·√(2/3)·…; k so wählen, dass die Streuung ≈ radius/2 ist.
+  const k = Math.max(1, Math.round((r / 2) * 0.9));
+  let a: Uint8Array = m.data;
+  let b: Uint8Array = new Uint8Array(a.length);
+  for (let pass = 0; pass < 3; pass++) {
+    boxPass(a, b, m.w, m.h, m.w, 1, k);
+    [a, b] = [b, a];
+    boxPass(a, b, m.h, m.w, 1, m.w, k);
+    [a, b] = [b, a];
+  }
+  return { w: m.w, h: m.h, data: a };
+}
+
+/** Auswahl um `n` Pixel erweitern (`grow`) bzw. verkleinern: schrittweise mit Kreuz und Quadrat im Wechsel (rundlich wie Photoshop). */
+export function growMask(m: Mask, n: number, grow = true): Mask {
+  const steps = Math.max(0, Math.round(n));
+  let cur: Uint8Array = m.data;
+  const { w, h } = m;
+  for (let s = 0; s < steps; s++) {
+    const next = new Uint8Array(cur.length);
+    const square = s % 2 === 1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let v = cur[y * w + x];
+        const probe = (dx: number, dy: number) => {
+          const xx = x + dx;
+          const yy = y + dy;
+          // Außerhalb zählt beim Erweitern als leer, beim Verkleinern als ausgewählt (der Bildrand schneidet nicht an).
+          const o = xx < 0 || yy < 0 || xx >= w || yy >= h ? (grow ? 0 : 255) : cur[yy * w + xx];
+          v = grow ? Math.max(v, o) : Math.min(v, o);
+        };
+        probe(-1, 0);
+        probe(1, 0);
+        probe(0, -1);
+        probe(0, 1);
+        if (square) {
+          probe(-1, -1);
+          probe(1, -1);
+          probe(-1, 1);
+          probe(1, 1);
+        }
+        next[y * w + x] = v;
+      }
+    }
+    cur = next;
+  }
+  return { w, h, data: cur };
+}
+
+/**
+ * Zauberstab: Bereich um den Punkt (`x`, `y`) im RGBA-Puffer (`pw`×`ph`, liegt im Dokument bei `ox`/`oy`), dessen Farbe höchstens
+ * `tolerance` vom Startpixel abweicht. Ergebnis als Auswahl über das ganze Dokument (`w`×`h`).
+ */
+export function wandMask(w: number, h: number, rgba: Uint8ClampedArray, pw: number, ph: number, ox: number, oy: number, x: number, y: number, tolerance: number, contiguous: boolean, flood: (rgba: Uint8ClampedArray, w: number, h: number, sx: number, sy: number, tol: number, contiguous: boolean) => Uint8Array | null): Mask {
+  const out = emptyMask(w, h);
+  const region = flood(rgba, pw, ph, x - ox, y - oy, tolerance, contiguous);
+  if (!region) return out;
+  for (let yy = 0; yy < ph; yy++) {
+    const dy = yy + oy;
+    if (dy < 0 || dy >= h) continue;
+    for (let xx = 0; xx < pw; xx++) {
+      const dx = xx + ox;
+      if (dx >= 0 && dx < w && region[yy * pw + xx]) out.data[dy * w + dx] = region[yy * pw + xx];
+    }
+  }
+  return out;
+}
+
+/** Auswahl um (`dx`, `dy`) verschieben (Verschieben mit Auswahl); was über den Rand geht, fällt weg. */
+export function shiftMask(m: Mask, dx: number, dy: number): Mask {
+  const out = emptyMask(m.w, m.h);
+  for (let y = 0; y < m.h; y++) {
+    const sy = y - dy;
+    if (sy < 0 || sy >= m.h) continue;
+    for (let x = 0; x < m.w; x++) {
+      const sx = x - dx;
+      if (sx >= 0 && sx < m.w) out.data[y * m.w + x] = m.data[sy * m.w + sx];
+    }
+  }
+  return out;
+}
+
+/** Maske (Auswahl) auf ein Rechteck `r` des Dokuments übertragen: Wert je Pixel 0–255, außerhalb des Dokuments 0. */
+export function maskRegion(m: Mask, r: Rect): Uint8Array {
+  return maskForLayer(m, r.x, r.y, r.w, r.h);
+}

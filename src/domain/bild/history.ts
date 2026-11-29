@@ -1,3 +1,5 @@
+import { maskKey } from './doc';
+import type { Mask } from './mask';
 import type { BildDoc, Rect } from './types';
 
 /** Kachelgröße für Pixel-Änderungen im Protokoll. */
@@ -9,16 +11,24 @@ export const HISTORY_BYTES = 256 * 1024 * 1024;
 
 /** Ein Rechteck einer Pixelebene samt RGBA-Inhalt (Ebenen-Koordinaten). */
 export type Tile = Rect & { data: Uint8ClampedArray };
-/** Pixel-Änderung eines Schritts an einer Ebene: je Kachel der jeweils *andere* Stand (vor dem Schritt bzw. nach Rückgängig). */
-export type PixelPatch = { layerId: string; tiles: Tile[] };
+/** Ganzer Inhalt einer Fläche samt Größe (Schritte, die eine Ebene vergrößern, drehen oder skalieren). */
+export type FullPixels = { w: number; h: number; data: Uint8ClampedArray };
+/**
+ * Pixel-Änderung eines Schritts an einer Ebene (oder Maske, Schlüssel `<id>.mask`): entweder je Kachel der jeweils *andere* Stand
+ * (vor dem Schritt bzw. nach Rückgängig) oder – bei geänderter Größe – die ganze Fläche in `replace`.
+ */
+export type PixelPatch = { layerId: string; tiles: Tile[]; replace?: FullPixels | null };
 
 /** Zugriff auf die Pixel der Ebenen (Canvas in der App, Speicher in Tests). */
 export interface PixelAccess {
   read(layerId: string, r: Rect): Uint8ClampedArray | null;
   write(layerId: string, r: Rect, data: Uint8ClampedArray): void;
+  size(layerId: string): { w: number; h: number } | null;
+  /** Fläche durch `w`×`h`/`data` ersetzen (auch in anderer Größe); `null` = Fläche entfernen. */
+  replace(layerId: string, w: number, h: number, data: Uint8ClampedArray | null): void;
 }
 
-export type HistoryStep = { id: number; label: string; doc: BildDoc; patches: PixelPatch[] };
+export type HistoryStep = { id: number; label: string; doc: BildDoc; patches: PixelPatch[]; /** Auswahl nach dem Schritt. */ sel: Mask | null };
 
 /** Gesammelte Kacheln einer Ebene, die eine Geste berührt (Pinselstrich, Füllen …). */
 export class TileSet {
@@ -95,7 +105,8 @@ export function changedTiles(tiles: Tile[], current: (r: Rect) => Uint8ClampedAr
   });
 }
 
-const patchBytes = (p: PixelPatch[]) => p.reduce((n, x) => n + x.tiles.reduce((m, t) => m + t.data.byteLength, 0), 0);
+const patchBytes = (p: PixelPatch[]) => p.reduce((n, x) => n + x.tiles.reduce((m, t) => m + t.data.byteLength, 0) + (x.replace?.data.byteLength ?? 0), 0);
+const keepPatch = (p: PixelPatch) => p.tiles.length > 0 || !!p.replace;
 
 /**
  * Protokoll (Rückgängig/Wiederholen) als Folge von Schritten: jeder Schritt hält den Dokumentstand danach und die Pixel-Kacheln,
@@ -112,8 +123,14 @@ export class BildHistory {
     label = 'Öffnen',
     private readonly limit = HISTORY_STEPS,
     private readonly maxBytes = HISTORY_BYTES,
+    sel: Mask | null = null,
   ) {
-    this.list = [{ id: 0, label, doc, patches: [] }];
+    this.list = [{ id: 0, label, doc, patches: [], sel }];
+  }
+
+  /** Auswahl nach dem aktuellen Schritt. */
+  get selection(): Mask | null {
+    return this.list[this.at].sel;
   }
 
   get present(): BildDoc {
@@ -136,18 +153,18 @@ export class BildHistory {
   }
 
   /** Neuer Schritt; verwirft Schritte nach dem aktuellen (wie Photoshop) und kürzt vorn auf die Grenzen. */
-  push(label: string, doc: BildDoc, patches: PixelPatch[] = []): void {
+  push(label: string, doc: BildDoc, patches: PixelPatch[] = [], sel?: Mask | null): void {
     this.list = this.list.slice(0, this.at + 1);
-    this.list.push({ id: this.nextId++, label, doc, patches: patches.filter((p) => p.tiles.length > 0) });
+    this.list.push({ id: this.nextId++, label, doc, patches: patches.filter(keepPatch), sel: sel === undefined ? this.list[this.at].sel : sel });
     this.at = this.list.length - 1;
     this.trim();
   }
 
   /** Ersetzt den Dokumentstand des aktuellen Schritts (eine Geste, z. B. Regler ziehen); Pixel kommen dazu. */
-  replace(doc: BildDoc, patches: PixelPatch[] = []): void {
+  replace(doc: BildDoc, patches: PixelPatch[] = [], sel?: Mask | null): void {
     const cur = this.list[this.at];
     this.list = this.list.slice(0, this.at + 1);
-    this.list[this.at] = { ...cur, doc, patches: [...cur.patches, ...patches.filter((p) => p.tiles.length > 0)] };
+    this.list[this.at] = { ...cur, doc, patches: [...cur.patches, ...patches.filter(keepPatch)], sel: sel === undefined ? cur.sel : sel };
   }
 
   /** Ändert den Dokumentstand des aktuellen Schritts ohne neuen Schritt und ohne den Wiederholen-Zweig zu verwerfen (aktive Ebene wählen). */
@@ -169,6 +186,13 @@ export class BildHistory {
   private swap(step: HistoryStep, px: PixelAccess, reverse: boolean): void {
     const patches = reverse ? [...step.patches].reverse() : step.patches;
     for (const p of patches) {
+      if (p.replace !== undefined) {
+        const sz = px.size(p.layerId);
+        const cur = sz ? px.read(p.layerId, { x: 0, y: 0, w: sz.w, h: sz.h }) : null;
+        const old = p.replace;
+        px.replace(p.layerId, old?.w ?? 0, old?.h ?? 0, old?.data ?? null);
+        p.replace = sz && cur ? { w: sz.w, h: sz.h, data: cur } : null;
+      }
       const tiles = reverse ? [...p.tiles].reverse() : p.tiles;
       for (const t of tiles) {
         const cur = px.read(p.layerId, t);
@@ -208,7 +232,10 @@ export class BildHistory {
   referencedLayers(): Set<string> {
     const ids = new Set<string>();
     for (const s of this.list) {
-      for (const l of s.doc.layers) ids.add(l.id);
+      for (const l of s.doc.layers) {
+        ids.add(l.id);
+        if (l.mask) ids.add(maskKey(l.id));
+      }
       for (const p of s.patches) ids.add(p.layerId);
     }
     return ids;

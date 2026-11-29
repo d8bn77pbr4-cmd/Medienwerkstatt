@@ -61,6 +61,19 @@ export class CanvasPixels implements LayerPixels {
     if (!ctx || r.w <= 0 || r.h <= 0) return;
     ctx.putImageData(new ImageData(new Uint8ClampedArray(data), r.w, r.h), r.x, r.y);
   }
+  replace(id: string, w: number, h: number, data: Uint8ClampedArray | null): void {
+    if (!data || w < 1 || h < 1) {
+      this.drop(id);
+      return;
+    }
+    const c = this.map.get(id);
+    if (c && c.width === w && c.height === h) {
+      this.ctx(id)?.putImageData(new ImageData(new Uint8ClampedArray(data), w, h), 0, 0);
+      return;
+    }
+    this.create(id, w, h);
+    this.ctx(id)?.putImageData(new ImageData(new Uint8ClampedArray(data), w, h), 0, 0);
+  }
   copy(from: string, to: string): void {
     const src = this.map.get(from);
     if (!src) return;
@@ -146,6 +159,10 @@ export class MemoryPixels implements LayerPixels {
       p.data.set(data.subarray(src, src + c.w * 4), (y * p.w + c.x) * 4);
     }
   }
+  replace(id: string, w: number, h: number, data: Uint8ClampedArray | null): void {
+    if (!data || w < 1 || h < 1) this.map.delete(id);
+    else this.map.set(id, { w, h, data: new Uint8ClampedArray(data) });
+  }
   copy(from: string, to: string): void {
     const p = this.map.get(from);
     if (p) this.map.set(to, { w: p.w, h: p.h, data: new Uint8ClampedArray(p.data) });
@@ -197,6 +214,17 @@ export function memoryImage(w: number, h: number, rgba: number[]): Uint8Array {
   view.setUint32(8, h);
   for (let i = 0; i < w * h; i++) out.set(rgba, 12 + i * 4);
   return out;
+}
+
+/** Graustufenfläche `w`×`h` (undurchsichtig, R=G=B=`value`) anlegen: Ebenenmasken (255 = ganz sichtbar). */
+export function fillGray(px: LayerPixels, id: string, w: number, h: number, value: number): void {
+  px.create(id, w, h);
+  const d = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < d.length; i += 4) {
+    d[i] = d[i + 1] = d[i + 2] = value;
+    d[i + 3] = 255;
+  }
+  px.write(id, { x: 0, y: 0, w, h }, d);
 }
 
 /** Canvas-2D vorhanden (Browser, Tauri)? In jsdom nicht. */

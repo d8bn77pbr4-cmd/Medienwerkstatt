@@ -44,6 +44,10 @@ export function BildExportSheet({ onClose }: { onClose(): void }) {
     setDone(null);
     try {
       const comp = compositor();
+      // Exportiert wird das fertige Bild, nie die allein gezeigte Maske oder eine laufende Vorschau.
+      comp.soloMask = null;
+      comp.override = null;
+      comp.pending = null;
       comp.render(doc);
       const c = makeCanvas(size.w, size.h);
       const ctx = c.getContext('2d');

@@ -33,3 +33,6 @@ export function blendOver(dst: Uint8ClampedArray, i: number, r: number, g: numbe
   dst[i + 2] = b * s + dst[i + 2] * k;
   dst[i + 3] = oa * 255;
 }
+
+/** Grauwert (0–255) einer Farbe: Luminanz wie für Masken (Pinsel auf der Maske malt den Grauwert der Vordergrundfarbe). */
+export const grayOf = (c: readonly number[]): number => Math.round(0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]);

@@ -7,11 +7,44 @@
 export type BildBackground = 'white' | 'black' | 'transparent';
 export const BILD_BACKGROUNDS: readonly BildBackground[] = ['white', 'black', 'transparent'];
 
-/**
- * Füllmethode einer Ebene. Teil D kennt nur „Normal“; Teil E ergänzt die übrigen (Multiplizieren, Negativ multiplizieren …),
- * ohne dass sich das Dokument ändert.
- */
-export type BlendMode = 'normal';
+/** Füllmethode einer Ebene (Photoshop-Namen: siehe `BLEND_MODES` in `blend.ts`). */
+export type BlendMode =
+  | 'normal'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'softLight'
+  | 'hardLight'
+  | 'colorDodge'
+  | 'colorBurn'
+  | 'darken'
+  | 'lighten'
+  | 'difference'
+  | 'hue'
+  | 'saturation'
+  | 'color'
+  | 'luminosity';
+
+/** Ebenenmaske (Teil E): Graustufen-PNG `Ebenen/<id>.mask.png`, 255 = sichtbar. Liegt im Dokument bei (Ebene + `ox`/`oy`), `w`×`h` px; außerhalb sichtbar. */
+export type LayerMask = { enabled: boolean; ox: number; oy: number; w: number; h: number };
+
+/** Gespeicherte Transformation einer Text- oder Formebene (Frei transformieren): Skalierung, Drehung (Grad, im Uhrzeigersinn) um die Mitte. */
+export type LayerTransform = { sx: number; sy: number; rot: number };
+
+/** Kanal einer Korrektur: Master (RGB) oder Rot, Grün, Blau. */
+export type Channel = 'rgb' | 'r' | 'g' | 'b';
+export type LevelsChannel = { inBlack: number; inWhite: number; gamma: number; outBlack: number; outWhite: number };
+export type CurvePoint = { x: number; y: number };
+
+/** Parameter einer Einstellungsebene bzw. direkten Korrektur. */
+export type Adjustment =
+  | { type: 'brightnessContrast'; brightness: number; contrast: number }
+  | { type: 'levels'; rgb: LevelsChannel; r: LevelsChannel; g: LevelsChannel; b: LevelsChannel }
+  | { type: 'curves'; rgb: CurvePoint[]; r: CurvePoint[]; g: CurvePoint[]; b: CurvePoint[] }
+  | { type: 'hueSaturation'; hue: number; saturation: number; lightness: number; colorize: boolean }
+  | { type: 'blackWhite'; reds: number; yellows: number; greens: number; cyans: number; blues: number; magentas: number }
+  | { type: 'exposure'; exposure: number; offset: number; gamma: number };
+export type AdjustmentType = Adjustment['type'];
 
 /** Gemeinsame Felder aller Ebenen. `x`/`y` = linke obere Ecke im Dokument (Pixel). */
 export type LayerBase = {
@@ -22,8 +55,10 @@ export type LayerBase = {
   /** Deckkraft 0–1. */
   opacity: number;
   blendMode: BlendMode;
-  /** Ebenenmaske (Teil E); in Teil D immer `null` bzw. fehlend. */
-  mask?: null;
+  /** Ebenenmaske (Teil E); `null` bzw. fehlend = keine. */
+  mask?: LayerMask | null;
+  /** Nur Text- und Formebenen: gespeicherte Transformation (Frei transformieren); fehlt = keine. */
+  tf?: LayerTransform;
   x: number;
   y: number;
 };
@@ -61,7 +96,10 @@ export type ShapeLayer = LayerBase & {
   radius: number;
 };
 
-export type Layer = PixelLayer | TextLayer | ShapeLayer;
+/** Einstellungsebene: wirkt nicht-destruktiv auf alle Ebenen darunter (und, mit Maske, nur dort, wo die Maske sichtbar ist). */
+export type AdjustmentLayer = LayerBase & { kind: 'adjustment'; adjustment: Adjustment };
+
+export type Layer = PixelLayer | TextLayer | ShapeLayer | AdjustmentLayer;
 export type LayerKind = Layer['kind'];
 
 export type Guide = { axis: 'x' | 'y'; pos: number };

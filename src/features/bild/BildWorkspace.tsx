@@ -10,6 +10,7 @@ import { useBild } from '../../state/bildStore';
 import { isTypingTarget } from '../werkstatt/keymap';
 import { VersionSheet } from '../werkstatt/VersionSheet';
 import * as act from './actions';
+import { AdjustDialog, SelectionDialog } from './BildDialogs';
 import { BildExportSheet } from './BildExportSheet';
 import { BildShortcuts } from './BildShortcuts';
 import { bildTooltip, useBildKeys, type BildHandlers } from './bildKeymap';
@@ -17,6 +18,8 @@ import { useBildUi, type BildTool } from './bildUi';
 import { CanvasView } from './CanvasView';
 import { ColorSheet } from './ColorSheet';
 import { HistoryPanel, LayersPanel } from './LayersPanel';
+import { Menubar } from './Menubar';
+import { PropertiesPanel } from './PropertiesPanel';
 import { OptionsBar } from './OptionsBar';
 import { chooseTool, Toolbar } from './Toolbar';
 import { centered, nextZoom, zoomAt, zoomLabel } from './view';
@@ -111,8 +114,10 @@ export function BildWorkspace({ project }: { project: BildProject }) {
   const exportOpen = useBildUi((s) => s.exportOpen);
   const versionsOpen = useBildUi((s) => s.versionsOpen);
   const colorTarget = useBildUi((s) => s.colorTarget);
+  const adjustDialog = useBildUi((s) => s.adjustDialog);
+  const selectionDialog = useBildUi((s) => s.selectionDialog);
   const autosaveMinutes = useApp((s) => s.state?.settings.autosaveMinutes ?? DEFAULT_AUTOSAVE_MINUTES);
-  const sheetOpen = shortcutsOpen || exportOpen || versionsOpen || colorTarget !== null;
+  const sheetOpen = shortcutsOpen || exportOpen || versionsOpen || colorTarget !== null || adjustDialog !== null || selectionDialog !== null;
 
   useEffect(() => {
     ui().resetForDoc();
@@ -127,8 +132,14 @@ export function BildWorkspace({ project }: { project: BildProject }) {
     const off = useBildUi.subscribe((s, prev) => {
       if (s.tool !== prev.tool) syncCrop();
     });
+    // Ändert sich das Dokument von außen (Rückgängig, Protokoll), endet „Frei transformieren“ ohne Übernahme.
+    const offDoc = useBild.subscribe((s, prev) => {
+      if (s.doc !== prev.doc && ui().transform) act.cancelTransform();
+    });
     return () => {
       off();
+      offDoc();
+      if (ui().transform) act.cancelTransform();
       if (ui().editing) act.commitText();
       ui().resetForDoc();
     };
@@ -140,8 +151,10 @@ export function BildWorkspace({ project }: { project: BildProject }) {
       'tool.marquee': tool('marquee'),
       'tool.marqueeCycle': () => cycle('marquee'),
       'tool.lasso': tool('lasso'),
+      'tool.wand': tool('wand'),
       'tool.brush': tool('brush'),
       'tool.eraser': tool('eraser'),
+      'tool.stamp': tool('stamp'),
       'tool.fill': tool('fill'),
       'tool.fillCycle': () => cycle('fill'),
       'tool.text': tool('text'),
@@ -159,6 +172,15 @@ export function BildWorkspace({ project }: { project: BildProject }) {
       'color.swap': () => ui().swapColors(),
       'select.all': act.selectAll,
       'select.none': act.deselect,
+      'select.invert': act.invertSelection,
+      'select.feather': () => {
+        if (ui().selection) ui().setSelectionDialog('feather');
+        else ui().showNotice('Es gibt keine Auswahl. Zieh mit einem Auswahlwerkzeug eine auf.');
+      },
+      'transform.free': act.beginTransform,
+      'adjust.levels': () => act.openAdjustDialog('levels'),
+      'adjust.curves': () => act.openAdjustDialog('curves'),
+      'adjust.hueSat': () => act.openAdjustDialog('hueSaturation'),
       'edit.clear': () => {
         if (ui().tool !== 'crop') act.clearSelection();
       },
@@ -193,7 +215,8 @@ export function BildWorkspace({ project }: { project: BildProject }) {
       'export.as': () => ui().setExportOpen(true),
       'help.shortcuts': () => ui().setShortcutsOpen(!ui().shortcutsOpen),
       'crop.apply': () => {
-        if (ui().tool === 'crop') act.applyCrop();
+        if (ui().transform) act.commitTransform();
+        else if (ui().tool === 'crop') act.applyCrop();
       },
     }),
     [],
@@ -209,6 +232,9 @@ export function BildWorkspace({ project }: { project: BildProject }) {
         if ((e.target as HTMLElement | null)?.tagName === 'BUTTON') return;
         e.preventDefault();
         ui().setSpaceHand(true);
+      } else if (e.key === 'Escape' && ui().transform) {
+        e.preventDefault();
+        act.cancelTransform();
       } else if (e.key === 'Escape' && ui().tool === 'crop') {
         e.preventDefault();
         act.cancelCrop();
@@ -273,12 +299,14 @@ export function BildWorkspace({ project }: { project: BildProject }) {
             </button>
           </div>
         )}
+        <Menubar />
         <OptionsBar />
         <div className="bild-mid">
           <Toolbar />
           <CanvasView />
           <div className="bild-side">
             <LayersPanel />
+            <PropertiesPanel />
             <HistoryPanel />
           </div>
         </div>
@@ -286,6 +314,8 @@ export function BildWorkspace({ project }: { project: BildProject }) {
       </div>
       {shortcutsOpen && <BildShortcuts onClose={() => ui().setShortcutsOpen(false)} />}
       {exportOpen && <BildExportSheet onClose={() => ui().setExportOpen(false)} />}
+      {adjustDialog && <AdjustDialog type={adjustDialog} onClose={() => ui().setAdjustDialog(null)} />}
+      {selectionDialog && <SelectionDialog kind={selectionDialog} onClose={() => ui().setSelectionDialog(null)} />}
       {colorTarget && <ColorSheet which={colorTarget} onClose={() => ui().setColorTarget(null)} />}
       {versionsOpen && (
         <VersionSheet

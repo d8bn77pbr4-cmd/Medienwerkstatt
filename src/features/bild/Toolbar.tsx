@@ -1,4 +1,4 @@
-import { ArrowLeftRight, Blend, Brush, Circle, CircleDashed, Crop, Eraser, Hand, Lasso, Move, PaintBucket, Pipette, RotateCcw, Square, SquareDashed, Type, ZoomIn, type LucideIcon } from 'lucide-react';
+import { ArrowLeftRight, Blend, Brush, Circle, CircleDashed, Crop, Eraser, Hand, Lasso, Move, PaintBucket, Pipette, RotateCcw, Square, SquareDashed, Stamp, Type, WandSparkles, ZoomIn, type LucideIcon } from 'lucide-react';
 import { commitText } from './actions';
 import { bildBinding, bildTooltip, type BildCommand } from './bildKeymap';
 import { useBildUi, type BildTool } from './bildUi';
@@ -14,9 +14,11 @@ function useEntries(): Entry[] {
     { tool: 'move', command: 'tool.move', label: 'Verschieben', icon: Move },
     { tool: 'marquee', command: 'tool.marquee', label: marquee === 'rect' ? 'Auswahlrechteck' : 'Auswahlellipse', icon: marquee === 'rect' ? SquareDashed : CircleDashed },
     { tool: 'lasso', command: 'tool.lasso', label: 'Lasso', icon: Lasso },
+    { tool: 'wand', command: 'tool.wand', label: 'Zauberstab', icon: WandSparkles },
     { tool: 'crop', command: 'tool.crop', label: 'Freistellen', icon: Crop },
     { tool: 'eyedropper', command: 'tool.eyedropper', label: 'Pipette', icon: Pipette },
     { tool: 'brush', command: 'tool.brush', label: 'Pinsel', icon: Brush },
+    { tool: 'stamp', command: 'tool.stamp', label: 'Kopierstempel', icon: Stamp },
     { tool: 'eraser', command: 'tool.eraser', label: 'Radiergummi', icon: Eraser },
     { tool: 'fill', command: 'tool.fill', label: fillMode === 'fill' ? 'Füllwerkzeug' : 'Verlaufswerkzeug', icon: fillMode === 'fill' ? PaintBucket : Blend },
     { tool: 'text', command: 'tool.text', label: 'Text', icon: Type },

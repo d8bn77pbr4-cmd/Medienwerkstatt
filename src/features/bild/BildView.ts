@@ -1,18 +1,20 @@
 import { dabRect, brushSpacing, renderTip, stampsAlong } from '../../domain/bild/brush';
-import { hexToRgb, rgbToHex, type RGB } from '../../domain/bild/color';
+import { rgbToHex, type RGB } from '../../domain/bild/color';
 import { cropHandleAt, dragCrop, roundCrop, type CropHandle } from '../../domain/bild/crop';
 import { activeLayer, addLayer, layerById, newShapeLayer, newTextLayer, nextLayerName, updateLayer } from '../../domain/bild/doc';
 import { applyFill, floodRegion } from '../../domain/bild/fill';
 import { renderGradient, snap45 } from '../../domain/bild/gradient';
-import { TileSet, tilesFrom, type Tile } from '../../domain/bild/history';
-import { combineMasks, dragRect, ellipseMask, maskAt, maskForLayer, polygonMask, rectMask } from '../../domain/bild/mask';
+import { TileSet, changedTiles, tilesFrom, type PixelPatch, type Tile } from '../../domain/bild/history';
+import { clearMasked, combineMasks, dragRect, ellipseMask, keepMasked, maskAt, maskBounds, maskForLayer, polygonMask, rectMask, shiftMask, wandMask, type MaskMode } from '../../domain/bild/mask';
 import { anchorFor } from '../../domain/bild/text';
-import type { BildDoc, PixelLayer, Point, Rect } from '../../domain/bild/types';
+import { dragHandle, dragMove, dragRotate, hitTransform, HANDLES, handlePoint, stateCorners, type TransformHandle, type TransformHit, type TransformState } from '../../domain/bild/transform';
+import type { BildDoc, Point, Rect } from '../../domain/bild/types';
 import { uuid } from '../../domain/uuid';
 import { bildPixels, useBild } from '../../state/bildStore';
-import { commitText, paintTarget } from './actions';
+import { commitText, updateTransform } from './actions';
 import { useBildUi, type BildTool } from './bildUi';
 import { intersects, drawShape } from './compositor';
+import { colorFor, fullOf, growTarget, paintTarget, type PaintTarget } from './paint';
 import { compositor, makeCanvas, onInvalidate } from './runtime';
 import { nextZoom, toDoc, toScreen, zoomAt, type View } from './view';
 
@@ -23,7 +25,13 @@ const ui = () => useBildUi.getState();
 type PaintGesture = {
   kind: 'paint';
   erase: boolean;
-  layer: PixelLayer;
+  /** Fläche (Pixelebene oder Maske) samt Lage im Dokument, nach dem Vergrößern. */
+  t: PaintTarget;
+  /** Dokument nach dem Vergrößern der Fläche und die Schritte dazu (Protokoll). */
+  doc: BildDoc;
+  prior: PixelPatch[];
+  /** Kopierstempel: Versatz Quelle − Ziel und Zwischenfläche für einen Stempel. */
+  stamp: { off: Point; dab: HTMLCanvasElement } | null;
   last: Point;
   carry: number;
   spacing: number;
@@ -39,13 +47,28 @@ type PaintGesture = {
 type Gesture =
   | { kind: 'pan'; start: Point; view0: View }
   | { kind: 'move'; layerId: string; start: Point; x0: number; y0: number; moved: boolean }
-  | { kind: 'select'; shape: 'rect' | 'ellipse' | 'lasso'; start: Point; cur: Point; pts: Point[]; screenStart: Point; alt: boolean; shift: boolean }
+  | MoveSelGesture
+  | { kind: 'transform'; hit: TransformHit; start: Point; s0: TransformState; keep: boolean }
+  | { kind: 'select'; shape: 'rect' | 'ellipse' | 'lasso'; start: Point; cur: Point; pts: Point[]; screenStart: Point; alt: boolean; shift: boolean; mode: MaskMode; startShift: boolean; startAlt: boolean; shiftFree: boolean; altFree: boolean }
   | PaintGesture
   | { kind: 'gradient'; start: Point; cur: Point }
   | { kind: 'shape'; start: Point; cur: Point }
   | { kind: 'crop'; handle: CropHandle | 'new'; start: Point; rect0: Rect }
   | { kind: 'eyedrop'; alt: boolean }
   | { kind: 'zoom'; at: Point; out: boolean };
+
+/** Verschieben mit Auswahl: nur die ausgewählten Pixel wandern (Rest und Stück liegen getrennt, bis du loslässt). */
+type MoveSelGesture = {
+  kind: 'movesel';
+  t: PaintTarget;
+  start: Point;
+  rest: HTMLCanvasElement;
+  piece: HTMLCanvasElement;
+  backup: Uint8ClampedArray;
+  box: Rect;
+  dx: number;
+  dy: number;
+};
 
 /** Wiederverwendete Zwischenflächen für Pinselstriche (nur DOM-Canvas). */
 const scratch = { backup: makeCanvas(1, 1), stroke: makeCanvas(1, 1), masked: makeCanvas(1, 1) };
@@ -84,6 +107,13 @@ function clipRect(r: Rect, w: number, h: number): Rect | null {
   const x1 = Math.min(w, Math.ceil(r.x + r.w));
   const y1 = Math.min(h, Math.ceil(r.y + r.h));
   return x1 > x && y1 > y ? { x, y, w: x1 - x, h: y1 - y } : null;
+}
+
+/** Kacheln (64 px) über einem Bereich, Koordinaten relativ zum Bereich. */
+function tileRects(area: Rect): Rect[] {
+  const ts = new TileSet(area.w, area.h);
+  ts.mark({ x: 0, y: 0, w: area.w, h: area.h });
+  return ts.rects();
 }
 
 /** Schachbrett für Transparenz (fest in Bildschirmgröße wie in Photoshop). */
@@ -149,6 +179,7 @@ export class BildView {
       useBild.subscribe((s, prev) => {
         if (s.doc !== prev.doc || s.pixelRev !== prev.pixelRev) {
           this.preview = null;
+          if (s.pixelRev !== prev.pixelRev) compositor().invalidateMasks();
           if (s.doc) compositor().prune(s.doc);
           this.schedule('composite');
         }
@@ -156,8 +187,8 @@ export class BildView {
       useBildUi.subscribe((s, prev) => {
         if (s.view !== prev.view) this.schedule('display');
         if (s.selection !== prev.selection) this.syncAnts();
-        if (s.selection !== prev.selection || s.crop !== prev.crop || s.tool !== prev.tool || s.brush !== prev.brush || s.eraser !== prev.eraser || s.editing !== prev.editing) this.schedule('overlay');
-        if (s.tool !== prev.tool || s.spaceHand !== prev.spaceHand) this.updateCursor();
+        if (s.selection !== prev.selection || s.crop !== prev.crop || s.tool !== prev.tool || s.brush !== prev.brush || s.eraser !== prev.eraser || s.stamp !== prev.stamp || s.editing !== prev.editing || s.transform !== prev.transform || s.stampSource !== prev.stampSource) this.schedule('overlay');
+        if (s.tool !== prev.tool || s.spaceHand !== prev.spaceHand || s.transform !== prev.transform) this.updateCursor();
         if (s.editing !== prev.editing) this.schedule('composite');
       }),
       onInvalidate(() => this.schedule('composite')),
@@ -329,12 +360,33 @@ export class BildView {
     // Rahmen der aktiven Ebene beim Verschieben
     const tool = this.effectiveTool();
     const al = activeLayer(doc);
-    if (tool === 'move' && al && al.visible) {
-      const b = compositor().bounds(al);
+    if (tool === 'move' && al && al.visible && al.kind !== 'adjustment' && !s.transform) {
+      const o = compositor().outline(al);
       this.docPath(ctx, v);
       ctx.lineWidth = 1 / v.zoom;
       ctx.strokeStyle = 'rgba(122,162,255,0.9)';
-      ctx.strokeRect(b.x, b.y, b.w, b.h);
+      ctx.beginPath();
+      o.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+      ctx.closePath();
+      ctx.stroke();
+    }
+    if (s.transform) this.drawTransform(ctx, v, s.transform.cur);
+    // Kopierstempel: Quelle als Fadenkreuz (folgt dem Zeiger mit festem Versatz, sonst steht sie an der gewählten Stelle).
+    if (tool === 'stamp' && s.stampSource) {
+      const src = this.stampOffset && this.pointer ? { x: this.pointer.x + this.stampOffset.x, y: this.pointer.y + this.stampOffset.y } : s.stampSource;
+      const q = toScreen(v, src);
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      ctx.lineWidth = 1;
+      for (const [col, w] of [['#000000', 3], ['#ffffff', 1]] as const) {
+        ctx.strokeStyle = col;
+        ctx.lineWidth = w;
+        ctx.beginPath();
+        ctx.moveTo(q.x - 7, q.y);
+        ctx.lineTo(q.x + 7, q.y);
+        ctx.moveTo(q.x, q.y - 7);
+        ctx.lineTo(q.x, q.y + 7);
+        ctx.stroke();
+      }
     }
     if (g?.kind === 'select') {
       const r = dragRect(g.start, g.cur, g.shift, g.alt);
@@ -375,8 +427,8 @@ export class BildView {
     }
     if (s.crop && s.tool === 'crop') this.drawCrop(ctx, v, s.crop);
     // Pinselspitze am Zeiger
-    if ((tool === 'brush' || tool === 'eraser') && this.pointer) {
-      const size = tool === 'brush' ? s.brush.size : s.eraser.size;
+    if ((tool === 'brush' || tool === 'eraser' || tool === 'stamp') && this.pointer) {
+      const size = tool === 'brush' ? s.brush.size : tool === 'eraser' ? s.eraser.size : s.stamp.size;
       const p = toScreen(v, this.pointer);
       const r = Math.max(1, (size * v.zoom) / 2);
       ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -389,6 +441,25 @@ export class BildView {
       ctx.beginPath();
       ctx.arc(p.x, p.y, r + 1, 0, Math.PI * 2);
       ctx.stroke();
+    }
+  }
+
+  /** Rahmen und acht Griffe von „Frei transformieren“ (gedreht wie die Ebene). */
+  private drawTransform(ctx: CanvasRenderingContext2D, v: View, st: TransformState): void {
+    const pts = stateCorners(st).map((q) => toScreen(v, q));
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = '#7aa2ff';
+    ctx.beginPath();
+    pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+    ctx.closePath();
+    ctx.stroke();
+    for (const h of HANDLES) {
+      const q = toScreen(v, handlePoint(st, h));
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#000000';
+      ctx.fillRect(q.x - 4, q.y - 4, 8, 8);
+      ctx.strokeRect(q.x - 3.5, q.y - 3.5, 7, 7);
     }
   }
 
@@ -431,10 +502,19 @@ export class BildView {
   private updateCursor(): void {
     const tool = this.effectiveTool();
     const map: Record<BildTool, string> = {
-      move: 'move', marquee: 'crosshair', lasso: 'crosshair', brush: 'none', eraser: 'none', fill: 'crosshair', text: 'text', shape: 'crosshair',
+      move: 'move', marquee: 'crosshair', lasso: 'crosshair', wand: 'crosshair', brush: 'none', eraser: 'none', stamp: 'none', fill: 'crosshair', text: 'text', shape: 'crosshair',
       crop: 'crosshair', eyedropper: 'crosshair', hand: this.gesture?.kind === 'pan' ? 'grabbing' : 'grab', zoom: 'zoom-in',
     };
-    this.overlay.style.cursor = map[tool];
+    this.overlay.style.cursor = ui().transform && tool !== 'hand' ? 'default' : map[tool];
+  }
+
+  /** Mauszeiger über dem Rahmen von „Frei transformieren“: Griff, Drehen oder Verschieben. */
+  private transformCursor(p: Point): void {
+    const t = ui().transform;
+    if (!t) return;
+    const hit = hitTransform(t.cur, p, 6 / ui().view.zoom, 28 / ui().view.zoom);
+    const map: Record<string, string> = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', rotate: 'alias', move: 'move' };
+    this.overlay.style.cursor = hit ? map[hit] : 'default';
   }
 
   private screenPoint(e: PointerEvent | MouseEvent): Point {
@@ -472,8 +552,9 @@ export class BildView {
     this.alt = e.altKey;
     const g = this.gesture;
     if (g) this.update(g, p, sp);
+    else if (ui().transform && this.effectiveTool() !== 'hand') this.transformCursor(p);
     const tool = this.effectiveTool();
-    if (g || tool === 'brush' || tool === 'eraser') this.schedule('overlay');
+    if (g || tool === 'brush' || tool === 'eraser' || tool === 'stamp') this.schedule('overlay');
   };
 
   private onUp = (e: PointerEvent): void => {
@@ -495,7 +576,7 @@ export class BildView {
     else if (g?.kind === 'move') {
       this.preview = null;
       this.schedule('composite');
-    }
+    } else if (g?.kind === 'movesel') this.finishMoveSel(g, true);
     this.updateCursor();
     this.schedule('overlay');
   };
@@ -528,6 +609,11 @@ export class BildView {
 
   private begin(tool: BildTool, doc: BildDoc, p: Point, sp: Point, e: PointerEvent): Gesture | null {
     const s = ui();
+    // Während „Frei transformieren“ gehören Klicks dem Rahmen (außer Hand/Leertaste).
+    if (s.transform && tool !== 'hand') {
+      const hit = hitTransform(s.transform.cur, p, 6 / s.view.zoom, 28 / s.view.zoom);
+      return hit ? { kind: 'transform', hit, start: p, s0: s.transform.cur, keep: s.transform.keep } : null;
+    }
     switch (tool) {
       case 'hand':
         return { kind: 'pan', start: sp, view0: s.view };
@@ -540,14 +626,27 @@ export class BildView {
           s.showNotice('Die Ebene ist gesperrt. Entsperre sie im Bedienfeld „Ebenen“.');
           return null;
         }
+        if (l.kind === 'adjustment') {
+          s.showNotice('Eine Einstellungsebene wirkt auf das ganze Bild; sie lässt sich nicht verschieben. Mit der Maske steuerst du, wo sie wirkt.');
+          return null;
+        }
+        // Mit Auswahl auf einer Pixelebene wandern nur die ausgewählten Pixel.
+        if (s.selection && l.kind === 'pixel' && !(l.mask && s.maskTarget === l.id)) return this.beginMoveSel(p);
         return { kind: 'move', layerId: l.id, start: p, x0: l.x, y0: l.y, moved: false };
       }
       case 'marquee':
       case 'lasso':
-        return { kind: 'select', shape: tool === 'lasso' ? 'lasso' : s.marquee, start: p, cur: p, pts: [p], screenStart: sp, alt: e.altKey, shift: e.shiftKey };
+        return {
+          kind: 'select', shape: tool === 'lasso' ? 'lasso' : s.marquee, start: p, cur: p, pts: [p], screenStart: sp, alt: false, shift: false,
+          mode: this.selectMode(e), startShift: e.shiftKey, startAlt: e.altKey, shiftFree: !e.shiftKey, altFree: !e.altKey,
+        };
+      case 'wand':
+        this.wand(doc, p, e);
+        return null;
       case 'brush':
       case 'eraser':
-        return this.beginPaint(tool === 'eraser', p, e.shiftKey);
+      case 'stamp':
+        return this.beginPaint(tool, p, e);
       case 'fill':
         if (s.fillMode === 'gradient') return paintTarget() ? { kind: 'gradient', start: p, cur: p } : null;
         this.bucket(p);
@@ -568,9 +667,41 @@ export class BildView {
     }
   }
 
+  /** Auswahlmodus aus den Tasten beim Klick: ⇧ hinzufügen, ⌥ abziehen, ⇧⌥ Schnittmenge; sonst der Modus der Optionsleiste. */
+  private selectMode(e: { shiftKey: boolean; altKey: boolean }): MaskMode {
+    if (e.shiftKey && e.altKey) return 'intersect';
+    if (e.shiftKey) return 'add';
+    if (e.altKey) return 'subtract';
+    return ui().selectMode;
+  }
+
   private update(g: Gesture, p: Point, sp: Point): void {
     const s = ui();
     switch (g.kind) {
+      case 'transform': {
+        const t = s.transform;
+        if (!t) return;
+        let cur: TransformState;
+        if (g.hit === 'move') {
+          let dx = p.x - g.start.x;
+          let dy = p.y - g.start.y;
+          if (this.shift) {
+            if (Math.abs(dx) > Math.abs(dy)) dy = 0;
+            else dx = 0;
+          }
+          cur = dragMove(g.s0, dx, dy);
+        } else if (g.hit === 'rotate') cur = dragRotate(g.s0, g.start, p, this.shift);
+        else {
+          const corner = g.hit.length === 2;
+          // ⇧ kehrt die Voreinstellung um (Pixel/Text: proportional, Form: frei); Kanten skalieren nur eine Achse.
+          cur = dragHandle(g.s0, g.hit as TransformHandle, p, { proportional: corner && g.keep !== this.shift, fromCenter: this.alt, snap: false });
+        }
+        updateTransform(cur);
+        return;
+      }
+      case 'movesel':
+        this.moveSelTo(g, p);
+        return;
       case 'pan':
         s.setView({ ...g.view0, x: g.view0.x + sp.x - g.start.x, y: g.view0.y + sp.y - g.start.y });
         return;
@@ -586,8 +717,11 @@ export class BildView {
       }
       case 'select':
         g.cur = p;
-        g.shift = this.shift;
-        g.alt = this.alt;
+        if (!this.shift) g.shiftFree = true;
+        if (!this.alt) g.altFree = true;
+        // Die Taste, mit der der Modus gewählt wurde, begrenzt erst, wenn du sie losgelassen und neu gedrückt hast (wie Photoshop).
+        g.shift = this.shift && (!g.startShift || g.shiftFree);
+        g.alt = this.alt && (!g.startAlt || g.altFree);
         if (g.shape === 'lasso') {
           const last = g.pts[g.pts.length - 1];
           if (Math.hypot(p.x - last.x, p.y - last.y) * s.view.zoom >= 2) g.pts.push(p);
@@ -633,17 +767,22 @@ export class BildView {
         const tiny = Math.hypot(sp.x - g.screenStart.x, sp.y - g.screenStart.y) < 3;
         if (tiny && g.shape !== 'lasso') {
           // Klick ohne Ziehen: Auswahl aufheben (nur „Neue Auswahl“).
-          if (s.selectMode === 'replace') s.setSelection(null);
+          if (g.mode === 'replace') s.setSelection(null, 'Auswahl aufheben');
           return;
         }
         const r = dragRect(g.start, g.cur, g.shift, g.alt);
         const m =
           g.shape === 'rect' ? rectMask(doc.width, doc.height, r) : g.shape === 'ellipse' ? ellipseMask(doc.width, doc.height, r) : polygonMask(doc.width, doc.height, [...g.pts, p]);
-        s.setSelection(combineMasks(s.selection, m, s.selectMode));
+        s.setSelection(combineMasks(s.selection, m, g.mode), g.shape === 'rect' ? 'Auswahlrechteck' : g.shape === 'ellipse' ? 'Auswahlellipse' : 'Lasso');
         return;
       }
       case 'paint':
         this.endPaint(g);
+        return;
+      case 'movesel':
+        this.finishMoveSel(g, false);
+        return;
+      case 'transform':
         return;
       case 'gradient':
         this.gradientFill(g.start, this.shift ? snap45(g.start, p) : p);
@@ -678,48 +817,80 @@ export class BildView {
 
   // ---------- Malen ----------
 
-  private beginPaint(erase: boolean, p: Point, shift: boolean): PaintGesture | null {
-    const l = paintTarget();
-    if (!l) return null;
-    const px = bildPixels();
-    const canvas = px.canvas(l.id);
-    if (!canvas) return null;
+  /** Versatz des Kopierstempels (Quelle − Ziel); bei „Ausgerichtet“ bleibt er über Striche hinweg. */
+  private stampOffset: Point | null = null;
+
+  private beginPaint(kind: 'brush' | 'eraser' | 'stamp', p: Point, e: PointerEvent): PaintGesture | null {
     const s = ui();
-    const o = erase ? s.eraser : s.brush;
-    const backup = sized(scratch.backup, l.width, l.height);
+    if (kind === 'stamp' && e.altKey) {
+      // ⌥-Klick wählt die Quelle.
+      s.setStampSource({ x: p.x, y: p.y });
+      this.stampOffset = null;
+      return null;
+    }
+    const t0 = paintTarget();
+    if (!t0) return null;
+    if (kind === 'stamp') {
+      if (t0.isMask) {
+        s.showNotice('Der Kopierstempel arbeitet nur auf Pixelebenen. Wähle die Ebenenminiatur statt der Maske.');
+        return null;
+      }
+      if (!s.stampSource) {
+        s.showNotice('Wähle zuerst mit ⌥-Klick die Quelle, von der kopiert wird.');
+        return null;
+      }
+    }
+    const { target: t, doc, prior } = growTarget(t0);
+    if (prior.length) this.preview = doc;
+    const px = bildPixels();
+    const canvas = px.canvas(t.key);
+    if (!canvas) return null;
+    const o = kind === 'eraser' ? s.eraser : kind === 'stamp' ? s.stamp : s.brush;
+    // Auf der Maske malt der Pinsel den Grauwert der Vordergrundfarbe, der Radiergummi den der Hintergrundfarbe.
+    const erase = kind === 'eraser' && !t.isMask;
+    const rgb: RGB = kind === 'eraser' && t.isMask ? colorFor(t, 'bg') : colorFor(t, 'fg');
+    const backup = sized(scratch.backup, t.w, t.h);
     backup.getContext('2d')?.drawImage(canvas, 0, 0);
-    const stroke = sized(scratch.stroke, l.width, l.height);
+    const stroke = sized(scratch.stroke, t.w, t.h);
     let mask: HTMLCanvasElement | null = null;
     if (s.selection) {
-      mask = makeCanvas(l.width, l.height);
+      mask = makeCanvas(t.w, t.h);
       const mctx = mask.getContext('2d');
-      const a = maskForLayer(s.selection, l.x, l.y, l.width, l.height);
+      const a = maskForLayer(s.selection, t.ox, t.oy, t.w, t.h);
       if (mctx) {
-        const img = mctx.createImageData(l.width, l.height);
+        const img = mctx.createImageData(t.w, t.h);
         for (let i = 0; i < a.length; i++) img.data[i * 4 + 3] = a[i];
         mctx.putImageData(img, 0, 0);
       }
     }
-    const local = { x: p.x - l.x, y: p.y - l.y };
+    const local = { x: p.x - t.ox, y: p.y - t.oy };
+    let stamp: PaintGesture['stamp'] = null;
+    if (kind === 'stamp' && s.stampSource) {
+      if (!s.stamp.aligned || !this.stampOffset) this.stampOffset = { x: s.stampSource.x - p.x, y: s.stampSource.y - p.y };
+      stamp = { off: this.stampOffset, dab: makeCanvas(Math.max(1, Math.ceil(o.size)), Math.max(1, Math.ceil(o.size))) };
+    }
     const g: PaintGesture = {
       kind: 'paint',
       erase,
-      layer: l,
+      t,
+      doc,
+      prior,
+      stamp,
       last: local,
       carry: 0,
       spacing: brushSpacing(o.size),
-      tiles: new TileSet(l.width, l.height),
+      tiles: new TileSet(t.w, t.h),
       backup,
       stroke,
-      tip: tipCanvas(o.size, o.hardness, erase ? [0, 0, 0] : hexToRgb(s.fg)),
+      tip: tipCanvas(o.size, o.hardness, erase ? [0, 0, 0] : rgb),
       mask,
       opacity: o.opacity,
       flow: o.flow,
       size: o.size,
     };
-    // ⇧-Klick: gerade Linie vom Ende des letzten Strichs (gleiche Ebene).
-    if (shift && this.lastPaint && this.lastPaint.layerId === l.id) {
-      g.last = { x: this.lastPaint.p.x - l.x, y: this.lastPaint.p.y - l.y };
+    // ⇧-Klick: gerade Linie vom Ende des letzten Strichs (gleiche Fläche).
+    if (kind !== 'stamp' && e.shiftKey && this.lastPaint && this.lastPaint.layerId === t.key) {
+      g.last = { x: this.lastPaint.p.x - t.ox, y: this.lastPaint.p.y - t.oy };
       this.dab(g, g.last);
       this.paintTo(g, p);
     } else {
@@ -733,11 +904,26 @@ export class BildView {
     const ctx = g.stroke.getContext('2d');
     if (!ctx) return;
     ctx.globalAlpha = g.flow;
+    if (g.stamp) {
+      // Kopierstempel: Pixel der Quelle (Stand beim Strichbeginn) durch die Spitze, an die Stelle des Stempels.
+      const d = g.stamp.dab;
+      const dctx = d.getContext('2d');
+      if (!dctx) return;
+      const sx = p.x + g.stamp.off.x - d.width / 2;
+      const sy = p.y + g.stamp.off.y - d.height / 2;
+      dctx.globalCompositeOperation = 'source-over';
+      dctx.clearRect(0, 0, d.width, d.height);
+      dctx.drawImage(g.backup, Math.round(sx), Math.round(sy), d.width, d.height, 0, 0, d.width, d.height);
+      dctx.globalCompositeOperation = 'destination-in';
+      dctx.drawImage(g.tip, 0, 0, d.width, d.height);
+      ctx.drawImage(d, p.x - d.width / 2, p.y - d.height / 2);
+      return;
+    }
     ctx.drawImage(g.tip, p.x - g.tip.width / 2, p.y - g.tip.height / 2);
   }
 
   private paintTo(g: PaintGesture, docP: Point): void {
-    const p = { x: docP.x - g.layer.x, y: docP.y - g.layer.y };
+    const p = { x: docP.x - g.t.ox, y: docP.y - g.t.oy };
     const { points, carry } = stampsAlong(g.last, p, g.spacing, g.carry);
     if (!points.length) {
       g.carry = carry;
@@ -755,15 +941,15 @@ export class BildView {
     if (dirty) this.apply(g, dirty);
   }
 
-  /** Ebene im Rechteck neu berechnen: Vorher-Stand + Strich (in der Auswahl) mit Deckkraft; nur dieser Bereich wird zusammengesetzt. */
+  /** Fläche im Rechteck neu berechnen: Vorher-Stand + Strich (in der Auswahl) mit Deckkraft; nur dieser Bereich wird zusammengesetzt. */
   private apply(g: PaintGesture, r0: Rect): void {
-    const canvas = bildPixels().canvas(g.layer.id);
+    const canvas = bildPixels().canvas(g.t.key);
     const ctx = canvas?.getContext('2d');
-    const r = clipRect(r0, g.layer.width, g.layer.height);
+    const r = clipRect(r0, g.t.w, g.t.h);
     if (!ctx || !r) return;
     let src: HTMLCanvasElement = g.stroke;
     if (g.mask) {
-      const m = sized(scratch.masked, g.layer.width, g.layer.height);
+      const m = sized(scratch.masked, g.t.w, g.t.h);
       const mctx = m.getContext('2d');
       if (mctx) {
         mctx.save();
@@ -790,67 +976,169 @@ export class BildView {
     ctx.drawImage(src, 0, 0);
     ctx.restore();
     g.tiles.mark(r);
-    const docRect = { x: r.x + g.layer.x, y: r.y + g.layer.y, w: r.w, h: r.h };
+    if (g.t.isMask) compositor().refreshMask(g.t.layer.id, r);
+    const docRect = { x: r.x + g.t.ox, y: r.y + g.t.oy, w: r.w, h: r.h };
     const doc = this.doc;
     if (doc && intersects(docRect, { x: 0, y: 0, w: doc.width, h: doc.height })) this.compositeRect(docRect);
   }
 
   private endPaint(g: PaintGesture): void {
     const bounds = g.tiles.bounds();
-    const doc = store().doc;
-    this.lastPaint = { layerId: g.layer.id, p: { x: g.last.x + g.layer.x, y: g.last.y + g.layer.y } };
-    if (!bounds || !doc) return;
+    const cur = store().doc;
+    this.lastPaint = { layerId: g.t.key, p: { x: g.last.x + g.t.ox, y: g.last.y + g.t.oy } };
+    if (!cur) return;
+    const label = g.stamp ? 'Kopierstempel' : g.t.isMask ? 'Maske malen' : g.erase ? 'Radiergummi' : 'Pinsel';
+    if (!bounds) {
+      if (g.prior.length) store().commit('Ebene vergrößern', g.doc, { patches: g.prior, touched: g.prior.map((x) => x.layerId) });
+      return;
+    }
     const bctx = g.backup.getContext('2d');
     if (!bctx) return;
     const before = bctx.getImageData(bounds.x, bounds.y, bounds.w, bounds.h).data;
     const tiles: Tile[] = tilesFrom(before, bounds.w, g.tiles.rects().map((r) => ({ ...r, x: r.x - bounds.x, y: r.y - bounds.y }))).map((t) => ({ ...t, x: t.x + bounds.x, y: t.y + bounds.y }));
-    store().commit(g.erase ? 'Radiergummi' : 'Pinsel', doc, { patches: [{ layerId: g.layer.id, tiles }] });
+    store().commit(label, g.doc === cur || g.prior.length ? g.doc : cur, { patches: [...g.prior, { layerId: g.t.key, tiles }], touched: [g.t.key] });
+  }
+
+  // ---------- Zauberstab, Verschieben mit Auswahl ----------
+
+  /** Zauberstab: Bereich gleicher Farbe um den Klick (aktive Pixelebene bzw. das ganze Bild) als Auswahl. */
+  private wand(doc: BildDoc, p: Point, e: PointerEvent): void {
+    const s = ui();
+    const al = activeLayer(doc);
+    const px = bildPixels();
+    let data: Uint8ClampedArray | null = null;
+    let w = doc.width;
+    let h = doc.height;
+    let ox = 0;
+    let oy = 0;
+    if (!s.wand.sampleAll && al?.kind === 'pixel') {
+      const sz = px.size(al.id);
+      data = sz ? px.read(al.id, { x: 0, y: 0, w: sz.w, h: sz.h }) : null;
+      if (sz) [w, h, ox, oy] = [sz.w, sz.h, al.x, al.y];
+    }
+    if (!data) {
+      const comp = compositor();
+      comp.render(doc);
+      data = comp.canvas.getContext('2d')?.getImageData(0, 0, doc.width, doc.height).data ?? null;
+      [w, h, ox, oy] = [doc.width, doc.height, 0, 0];
+    }
+    if (!data) return;
+    const m = wandMask(doc.width, doc.height, data, w, h, ox, oy, Math.floor(p.x), Math.floor(p.y), s.wand.tolerance, s.wand.contiguous, floodRegion);
+    const mode = this.selectMode(e);
+    s.setSelection(combineMasks(s.selection, m, mode), 'Zauberstab');
+  }
+
+  private beginMoveSel(p: Point): MoveSelGesture | null {
+    const t = paintTarget(false);
+    const sel = ui().selection;
+    if (!t || !sel) return null;
+    const px = bildPixels();
+    const data = px.read(t.key, fullOf(t));
+    const canvas = px.canvas(t.key);
+    if (!data || !canvas) return null;
+    const region = maskForLayer(sel, t.ox, t.oy, t.w, t.h);
+    const rest = makeCanvas(t.w, t.h);
+    const piece = makeCanvas(t.w, t.h);
+    const restData = new Uint8ClampedArray(data);
+    clearMasked(restData, region);
+    const pieceData = new Uint8ClampedArray(data);
+    keepMasked(pieceData, region);
+    rest.getContext('2d')?.putImageData(new ImageData(restData, t.w, t.h), 0, 0);
+    piece.getContext('2d')?.putImageData(new ImageData(pieceData, t.w, t.h), 0, 0);
+    const b = maskBounds(sel);
+    const box = b ? { x: b.x - t.ox, y: b.y - t.oy, w: b.w, h: b.h } : fullOf(t);
+    return { kind: 'movesel', t, start: p, rest, piece, backup: data, box, dx: 0, dy: 0 };
+  }
+
+  private moveSelTo(g: MoveSelGesture, p: Point): void {
+    const dx = Math.round(p.x - g.start.x);
+    const dy = Math.round(p.y - g.start.y);
+    if (dx === g.dx && dy === g.dy) return;
+    const canvas = bildPixels().canvas(g.t.key);
+    const ctx = canvas?.getContext('2d');
+    if (!ctx) return;
+    const old = { x: g.box.x + g.dx, y: g.box.y + g.dy, w: g.box.w, h: g.box.h };
+    g.dx = dx;
+    g.dy = dy;
+    ctx.clearRect(0, 0, g.t.w, g.t.h);
+    ctx.drawImage(g.rest, 0, 0);
+    ctx.drawImage(g.piece, dx, dy);
+    const nw = { x: g.box.x + dx, y: g.box.y + dy, w: g.box.w, h: g.box.h };
+    const u = { x: Math.min(old.x, nw.x, g.box.x), y: Math.min(old.y, nw.y, g.box.y), w: 0, h: 0 };
+    u.w = Math.max(old.x + old.w, nw.x + nw.w, g.box.x + g.box.w) - u.x;
+    u.h = Math.max(old.y + old.h, nw.y + nw.h, g.box.y + g.box.h) - u.y;
+    this.compositeRect({ x: u.x + g.t.ox, y: u.y + g.t.oy, w: u.w, h: u.h });
+  }
+
+  /** Loslassen: ein Schritt „Auswahl verschieben“ mit den geänderten Kacheln; die Auswahl wandert mit. Abbruch stellt den Stand her. */
+  private finishMoveSel(g: MoveSelGesture, cancel: boolean): void {
+    const px = bildPixels();
+    const sel = ui().selection;
+    if (cancel || (g.dx === 0 && g.dy === 0) || !sel) {
+      px.write(g.t.key, fullOf(g.t), g.backup);
+      this.compositeRect({ x: g.box.x + g.t.ox, y: g.box.y + g.t.oy, w: g.box.w, h: g.box.h });
+      return;
+    }
+    const doc = store().doc;
+    if (!doc) return;
+    // Geändert hat sich nur, was die Auswahl vorher und nachher bedeckt.
+    const u = {
+      x: Math.max(0, Math.min(g.box.x, g.box.x + g.dx)),
+      y: Math.max(0, Math.min(g.box.y, g.box.y + g.dy)),
+      x1: Math.min(g.t.w, Math.max(g.box.x + g.box.w, g.box.x + g.dx + g.box.w)),
+      y1: Math.min(g.t.h, Math.max(g.box.y + g.box.h, g.box.y + g.dy + g.box.h)),
+    };
+    const area = { x: u.x, y: u.y, w: Math.max(1, u.x1 - u.x), h: Math.max(1, u.y1 - u.y) };
+    const before = new Uint8ClampedArray(area.w * area.h * 4);
+    for (let y = 0; y < area.h; y++) before.set(g.backup.subarray(((area.y + y) * g.t.w + area.x) * 4, ((area.y + y) * g.t.w + area.x + area.w) * 4), y * area.w * 4);
+    const tiles = changedTiles(
+      tilesFrom(before, area.w, tileRects(area)).map((t) => ({ ...t, x: t.x + area.x, y: t.y + area.y })),
+      (r) => px.read(g.t.key, r),
+    );
+    store().commit('Auswahl verschieben', doc, { patches: [{ layerId: g.t.key, tiles }], touched: [g.t.key], selection: shiftMask(sel, g.dx, g.dy) });
   }
 
   // ---------- Füllen, Verlauf, Pipette, Text ----------
 
   private bucket(p: Point): void {
-    const l = paintTarget();
-    if (!l) return;
+    const t0 = paintTarget();
+    if (!t0) return;
     const s = ui();
-    const lx = p.x - l.x;
-    const ly = p.y - l.y;
-    if (lx < 0 || ly < 0 || lx >= l.width || ly >= l.height) return;
+    const doc0 = store().doc;
+    if (!doc0 || p.x < 0 || p.y < 0 || p.x >= doc0.width || p.y >= doc0.height) return;
     if (s.selection && maskAt(s.selection, p.x, p.y) === 0) return;
-    const px = bildPixels();
-    const full = { x: 0, y: 0, w: l.width, h: l.height };
-    const data = px.read(l.id, full);
+    const { target: t, doc, prior } = growTarget(t0);
+    const data = bildPixels().read(t.key, fullOf(t));
     if (!data) return;
-    const region = floodRegion(data, l.width, l.height, lx, ly, s.fill.tolerance, s.fill.contiguous);
+    const region = floodRegion(data, t.w, t.h, p.x - t.ox, p.y - t.oy, s.fill.tolerance, s.fill.contiguous);
     if (!region) return;
     const next = new Uint8ClampedArray(data);
-    applyFill(next, region, hexToRgb(s.fg), s.fill.opacity, s.selection ? maskForLayer(s.selection, l.x, l.y, l.width, l.height) : null);
-    store().paintRect('Füllen', l.id, full, next);
+    applyFill(next, region, colorFor(t, 'fg'), s.fill.opacity, s.selection ? maskForLayer(s.selection, t.ox, t.oy, t.w, t.h) : null);
+    store().paintRect('Füllen', t.key, fullOf(t), next, doc, prior);
   }
 
   private gradientFill(a: Point, b: Point): void {
-    const l = paintTarget();
-    if (!l) return;
+    const t0 = paintTarget();
+    if (!t0) return;
     const s = ui();
-    const px = bildPixels();
-    const full = { x: 0, y: 0, w: l.width, h: l.height };
-    const data = px.read(l.id, full);
+    const { target: t, doc, prior } = growTarget(t0);
+    const data = bildPixels().read(t.key, fullOf(t));
     if (!data) return;
     const next = new Uint8ClampedArray(data);
-    const fg = hexToRgb(s.fg);
-    const bg = hexToRgb(s.bg);
-    renderGradient(next, l.width, l.height, {
-      ox: l.x,
-      oy: l.y,
+    const fg = colorFor(t, 'fg');
+    const bg = colorFor(t, 'bg');
+    renderGradient(next, t.w, t.h, {
+      ox: t.ox,
+      oy: t.oy,
       kind: s.gradient.kind,
       a,
       b,
       from: [fg[0], fg[1], fg[2], 1],
       to: [bg[0], bg[1], bg[2], 1],
       opacity: s.gradient.opacity,
-      sel: s.selection ? maskForLayer(s.selection, l.x, l.y, l.width, l.height) : null,
+      sel: s.selection ? maskForLayer(s.selection, t.ox, t.oy, t.w, t.h) : null,
     });
-    store().paintRect('Verlauf', l.id, full, next);
+    store().paintRect('Verlauf', t.key, fullOf(t), next, doc, prior);
   }
 
   private pick(p: Point, alt: boolean): void {

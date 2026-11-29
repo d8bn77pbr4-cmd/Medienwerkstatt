@@ -298,7 +298,7 @@ fn valid_bild_layer(l: &Value) -> bool {
         .is_some_and(|id| id.len() <= 64 && paths::validate_id(id).is_ok())
         && l.get("kind")
             .and_then(Value::as_str)
-            .is_some_and(|k| matches!(k, "pixel" | "text" | "shape"))
+            .is_some_and(|k| matches!(k, "pixel" | "text" | "shape" | "adjustment"))
 }
 
 /// Form eines Bild-Dokuments: Version 1, Größe in ganzen Pixeln (1–8000), `ppi`, Hintergrund, Ebenen mit einfacher ID
@@ -344,7 +344,8 @@ pub async fn save_bild(app: AppHandle, dir: String, doc: Value) -> CmdResult<()>
 }
 
 /// Inhalt einer Bild-Version: `{ "bildVersion": 1, "doc": …, "layers": { "<id>": "<Base64-PNG>" } }` aus `bild.json` und den
-/// PNGs aller Pixelebenen (fehlt eine, bleibt sie leer). So ist jede Version für sich vollständig.
+/// PNGs aller Pixelebenen und aller Ebenenmasken (Schlüssel `<id>.mask`; fehlt eine Datei, bleibt der Eintrag leer). So ist jede
+/// Version für sich vollständig.
 pub fn build_bild_version(dir: &Path) -> CmdResult<Vec<u8>> {
     let doc: Value = serde_json::from_slice(&fs::read(dir.join(BILD_FILE))?)
         .map_err(|e| CmdError::new("parse", e.to_string()))?;
@@ -352,22 +353,29 @@ pub fn build_bild_version(dir: &Path) -> CmdResult<Vec<u8>> {
         return Err(CmdError::new("parse", "Das Bilddokument ist nicht gültig"));
     }
     let mut layers = serde_json::Map::new();
-    for l in doc["layers"].as_array().into_iter().flatten() {
-        if l.get("kind").and_then(Value::as_str) != Some("pixel") {
-            continue;
+    let mut embed = |key: String, file: String| -> CmdResult<()> {
+        match fs::read(dir.join(BILD_LAYER_DIR).join(file)) {
+            Ok(bytes) => {
+                layers.insert(
+                    key,
+                    Value::String(base64::engine::general_purpose::STANDARD.encode(bytes)),
+                );
+                Ok(())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
         }
+    };
+    for l in doc["layers"].as_array().into_iter().flatten() {
         let Some(id) = l.get("id").and_then(Value::as_str) else {
             continue;
         };
-        match fs::read(dir.join(BILD_LAYER_DIR).join(format!("{id}.png"))) {
-            Ok(bytes) => {
-                layers.insert(
-                    id.to_string(),
-                    Value::String(base64::engine::general_purpose::STANDARD.encode(bytes)),
-                );
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
+        if l.get("kind").and_then(Value::as_str) == Some("pixel") {
+            embed(id.to_string(), format!("{id}.png"))?;
+        }
+        // Ebenenmaske (Teil E): Graustufen-PNG neben der Ebene.
+        if l.get("mask").is_some_and(Value::is_object) {
+            embed(format!("{id}.mask"), format!("{id}.mask.png"))?;
         }
     }
     serde_json::to_vec(&json!({ "bildVersion": 1, "doc": doc, "layers": layers }))
@@ -1021,7 +1029,9 @@ mod tests {
             "layers": [
                 {"id": "l-1", "kind": "pixel", "width": 1280, "height": 720},
                 {"id": "t_2", "kind": "text", "text": "Hallo"},
-                {"id": "s3", "kind": "shape"}
+                {"id": "s3", "kind": "shape"},
+                {"id": "a4", "kind": "adjustment", "adjustment": {"type": "curves"},
+                 "mask": {"enabled": true, "ox": 0, "oy": 0, "w": 1280, "h": 720}}
             ]
         })
     }
@@ -1071,20 +1081,27 @@ mod tests {
     }
 
     #[test]
-    fn bild_version_embeds_pixel_layer_pngs() {
+    fn bild_version_embeds_pixel_layer_and_mask_pngs() {
         let d = std::env::temp_dir().join(format!("mw-bild-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(d.join(BILD_LAYER_DIR)).unwrap();
         assert!(build_bild_version(&d).is_err());
         save_json(&d.join(BILD_FILE), &bild_doc()).unwrap();
         fs::write(d.join(BILD_LAYER_DIR).join("l-1.png"), [137u8, 80, 78, 71]).unwrap();
+        // Maske einer Einstellungsebene (Teil E): kommt als `<id>.mask` in die Version
+        fs::write(
+            d.join(BILD_LAYER_DIR).join("a4.mask.png"),
+            [137u8, 80, 78, 71],
+        )
+        .unwrap();
         // fremde Dateien im Ebenen-Ordner gehören nicht in die Version
         fs::write(d.join(BILD_LAYER_DIR).join("alt.png"), [1u8]).unwrap();
         let v: Value = serde_json::from_slice(&build_bild_version(&d).unwrap()).unwrap();
         assert!(valid_bild_version(&v));
         assert_eq!(v["doc"], bild_doc());
         let layers = v["layers"].as_object().unwrap();
-        assert_eq!(layers.len(), 1);
+        assert_eq!(layers.len(), 2);
         assert_eq!(layers["l-1"], json!("iVBORw=="));
+        assert_eq!(layers["a4.mask"], json!("iVBORw=="));
         // Speichern und Lesen über die Versionsablage
         let dir = d.join(versions::VERSION_DIR);
         let name = "2026-11-28 10-00-00.json";

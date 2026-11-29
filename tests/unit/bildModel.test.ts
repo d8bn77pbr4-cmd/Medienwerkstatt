@@ -316,6 +316,14 @@ function memory(): PixelAccess & { layers: Map<string, { w: number; data: Uint8C
   const layers = new Map<string, { w: number; data: Uint8ClampedArray }>();
   return {
     layers,
+    size(id) {
+      const l = layers.get(id);
+      return l ? { w: l.w, h: l.data.length / 4 / l.w } : null;
+    },
+    replace(id, w, _h, data) {
+      if (data) layers.set(id, { w, data: new Uint8ClampedArray(data) });
+      else layers.delete(id);
+    },
     read(id, r) {
       const l = layers.get(id)!;
       const out = new Uint8ClampedArray(r.w * r.h * 4);
@@ -392,7 +400,7 @@ describe('Bild: Protokoll mit Pixel-Kacheln', () => {
     const doc = newBildDoc(setup, 'l');
     const hist = new BildHistory(doc);
     hist.push('Neue Ebene', addLayer(doc, newPixelLayer('m', 'Ebene 2', 40, 30)));
-    hist.undo({ read: () => null, write: () => undefined });
+    hist.undo({ read: () => null, write: () => undefined, size: () => null, replace: () => undefined });
     hist.amend({ ...hist.present, activeLayerId: null });
     expect(hist.canRedo).toBe(true);
     expect(hist.referencedLayers()).toEqual(new Set(['l', 'm']));
