@@ -96,6 +96,8 @@ export class Compositor {
   soloMask: string | null = null;
   override: TransformOverride | null = null;
   pending: PendingAdjustment | null = null;
+  /** Fertig zusammengesetzte Ebenen unterhalb der aktiven während eines Strichs: Teilbereiche müssen nur noch die Ebenen darüber zeichnen. */
+  private under: { canvas: HTMLCanvasElement; layers: Layer[]; index: number } | null = null;
 
   constructor(private readonly px: LayerPixels) {}
 
@@ -366,6 +368,41 @@ export class Compositor {
   }
 
   /**
+   * Merkt das Bild aus den Ebenen unterhalb von `index` (0 = unterste) für Teilbereiche, solange gemalt wird. Gilt nur für genau
+   * dieses Ebenen-Feld (`doc.layers`); jede Änderung des Dokuments oder der Pixel muss `unfreeze` aufrufen.
+   */
+  freezeBelow(doc: BildDoc, index: number): void {
+    this.under = null;
+    if (index <= 0 || this.soloMask) return;
+    const c = document.createElement('canvas');
+    c.width = doc.width;
+    c.height = doc.height;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    const r = { x: 0, y: 0, w: doc.width, h: doc.height };
+    this.paintBackground(ctx, doc, r);
+    for (const l of doc.layers.slice(0, index)) if (l.visible && l.opacity > 0 && l.id !== this.hidden) this.drawLayer(ctx, l, r);
+    this.under = { canvas: c, layers: doc.layers, index };
+  }
+
+  unfreeze(): void {
+    if (this.under) {
+      this.under.canvas.width = this.under.canvas.height = 0;
+      this.under = null;
+    }
+  }
+
+  private paintBackground(ctx: CanvasRenderingContext2D, doc: BildDoc, r: Rect): void {
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    if (doc.background === 'transparent') ctx.clearRect(r.x, r.y, r.w, r.h);
+    else {
+      ctx.fillStyle = doc.background === 'black' ? '#000000' : '#ffffff';
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+    }
+  }
+
+  /**
    * Zusammensetzen: Hintergrund, dann alle sichtbaren Ebenen von unten nach oben mit Deckkraft, Füllmethode und Maske;
    * Einstellungsebenen wirken auf alles darunter. `rect` = nur dieser Bereich (Dokument-Pixel), sonst alles.
    */
@@ -383,13 +420,13 @@ export class Compositor {
     ctx.beginPath();
     ctx.rect(r.x, r.y, r.w, r.h);
     ctx.clip();
-    ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = 'source-over';
-    if (doc.background === 'transparent') ctx.clearRect(r.x, r.y, r.w, r.h);
-    else {
-      ctx.fillStyle = doc.background === 'black' ? '#000000' : '#ffffff';
-      ctx.fillRect(r.x, r.y, r.w, r.h);
-    }
+    const cached = rect !== null && this.under && this.under.layers === doc.layers && this.under.canvas.width === doc.width && this.under.canvas.height === doc.height ? this.under : null;
+    if (cached) {
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'copy';
+      ctx.drawImage(cached.canvas, r.x, r.y, r.w, r.h, r.x, r.y, r.w, r.h);
+      ctx.globalCompositeOperation = 'source-over';
+    } else this.paintBackground(ctx, doc, r);
     const solo = this.soloMask ? doc.layers.find((l) => l.id === this.soloMask) : null;
     const soloRaw = solo ? this.maskCanvas(solo) : null;
     if (solo && soloRaw && solo.mask) {
@@ -401,7 +438,8 @@ export class Compositor {
       ctx.restore();
       return;
     }
-    for (const l of doc.layers) {
+    for (let i = cached ? cached.index : 0; i < doc.layers.length; i++) {
+      const l = doc.layers[i];
       if (!l.visible || l.opacity <= 0 || l.id === this.hidden) continue;
       this.drawLayer(ctx, l, r);
     }

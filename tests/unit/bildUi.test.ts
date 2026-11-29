@@ -49,6 +49,22 @@ describe('Bild: Tastenkürzel nach Photoshop', () => {
   it('keine Überschneidung mit den globalen Kürzeln ⌘1/⌘2/⌘3 und ⌘S', () => {
     for (const k of ['1', '2', '3', 's']) expect(matchBildKey(key(k, { metaKey: true })), k).toBeNull();
   });
+  it('Teil E: Zauberstab, Kopierstempel, ⌘T, ⇧⌘I, ⇧F6, ⌘L, ⌘M, ⌘U wie Photoshop; ⌘M ist hier Gradationskurven', () => {
+    expect(matchBildKey(key('w'))?.command).toBe('tool.wand');
+    expect(matchBildKey(key('s'))?.command).toBe('tool.stamp');
+    expect(matchBildKey(key('t', { metaKey: true }))?.command).toBe('transform.free');
+    expect(matchBildKey(key('t'))?.command).toBe('tool.text');
+    expect(matchBildKey(key('I', { metaKey: true, shiftKey: true }))?.command).toBe('select.invert');
+    expect(matchBildKey(key('i'))?.command).toBe('tool.eyedropper');
+    expect(matchBildKey(key('F6', { shiftKey: true }))?.command).toBe('select.feather');
+    expect(matchBildKey(key('l', { metaKey: true }))?.command).toBe('adjust.levels');
+    expect(matchBildKey(key('m', { metaKey: true }))?.command).toBe('adjust.curves');
+    expect(matchBildKey(key('m'))?.command).toBe('tool.marquee');
+    expect(matchBildKey(key('u', { metaKey: true }))?.command).toBe('adjust.hueSat');
+    // Die Übersicht erklärt die Ausnahme bei ⌘M
+    expect(KEYMAP.length).toBeGreaterThan(0);
+    expect(BILD_KEYMAP.find((b) => b.command === 'adjust.curves')?.label).toMatch(/Minimieren/);
+  });
   it('Schnitt- und Bild-Keymap sind getrennt: gleiche Taste, anderer Befehl', () => {
     expect(matchKey(key('i'))?.command).toBe('mark.in');
     expect(matchBildKey(key('i'))?.command).toBe('tool.eyedropper');

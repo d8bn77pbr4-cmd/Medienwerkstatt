@@ -105,6 +105,15 @@ Hintergrund: Ein Medium mit „0:00“ und ohne Bildrate war ein Standbild, kein
 - [ ] „Bild platzieren …“ mit einem JPG aus „Fotos“ (kein HEIC: WebKit unter macOS 12 liest HEIC nicht); „Exportieren als …“ (⇧⌥⌘W) PNG und JPG, „Im Finder zeigen“ öffnet `Export/`.
 - [ ] Im Projektordner liegen `bild.json` und `Ebenen/<ID>.png`; ⌘S legt eine Version an, „Ältere Version …“ holt sie samt Pixeln zurück.
 
+## Bild prüfen (Phase 2, Teil E)
+- [ ] ⌘M im Bildprogramm öffnet „Gradationskurven“ (direkt auf der Pixelebene) und minimiert das Fenster nicht (der Menüeintrag „Minimieren“ hat im Bildprogramm kein ⌘M mehr, siehe `free_cmd_m` in `main.rs`; „Minimieren“ per Menü funktioniert weiter). ⌘L und ⌘U öffnen Tonwertkorrektur und Farbton/Sättigung, ⌘T Frei transformieren, ⇧⌘I kehrt die Auswahl um, ⇧F6 öffnet „Weiche Kante“ (auf dem MacBook ggf. mit fn-Taste).
+- [ ] Einstellungsebenen: „Neue Füll- oder Einstellungsebene“ im Bedienfeld „Ebenen“ und Menü „Bild“ legen sie an; „Eigenschaften“ zeigt Regler, Histogramm und Kurve. Kurve: Klick fügt einen Punkt hinzu, Ziehen aus dem Diagramm oder Entf entfernt ihn; Ziehen bleibt flüssig auch bei 1920×1080 mit zehn Ebenen.
+- [ ] Füllmethoden (Safari 15): „Multiplizieren“, „Negativ multiplizieren“, „Ineinanderkopieren“, „Farbton“ und „Luminanz“ sehen auf einem Foto plausibel aus. Photoshop rechnet „Weiches Licht“ etwas anders, das ist bekannt.
+- [ ] Masken: Auswahl aufziehen, „Ebenenmaske hinzufügen“; Malen auf der Maske (D/X wechseln Schwarz/Weiß); ⇧-Klick auf die Maskenminiatur schaltet sie aus (rotes Kreuz), ⌥-Klick zeigt sie allein. Im Projektordner liegt `Ebenen/<ID>.mask.png`; eine Version („Ältere Version …“) bringt die Maske zurück.
+- [ ] Frei transformieren: Eckgriffe skalieren proportional (⇧ hebt das auf, ⌥ von der Mitte), außerhalb der Ecken drehen (⇧ rastet auf 15° ein); Zahlenfelder B/H/Winkel; ↩ übernimmt, Esc bricht ab. Text und Formen bleiben danach bearbeitbar (Textebene mit Doppelklick im Textwerkzeug).
+- [ ] Zauberstab (W) mit Toleranz und „Benachbart“, ⇧ hinzufügen, ⌥ abziehen; ⌘Z nimmt auch Auswahlen zurück. Kopierstempel (S): ⌥-Klick wählt die Quelle, der Strich kopiert mit festem Versatz.
+- [ ] Freistellen löscht standardmäßig Pixel außerhalb; ohne Häkchen bleiben sie (Ebene danach zurückschieben). Malen über den Ebenenrand hinaus vergrößert die Ebene.
+
 ## Plattform-Punkte
 
 Nur auf dem Mac prüfbar (im Linux-Container und in Playwright nicht abgedeckt):

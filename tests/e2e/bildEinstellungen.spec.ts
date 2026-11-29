@@ -158,7 +158,9 @@ test('Bild › Korrekturen legt Einstellungsebenen an; ⌘L wirkt direkt auf die
   await expect(steps(page).filter({ hasText: 'Tonwertkorrektur' })).toHaveClass(/is-future/);
   // Menü Bild › Korrekturen: Einstellungsebene mit Helligkeit −150 macht Weiß dunkler
   await page.getByRole('navigation', { name: 'Menü' }).getByRole('button', { name: 'Bild' }).click();
-  await page.getByRole('menuitem', { name: 'Helligkeit/Kontrast', exact: true }).click();
+  await expect(page.getByRole('group', { name: 'Korrekturen direkt auf der Pixelebene' })).toBeVisible();
+  expect(await axe(page)).toEqual([]);
+  await page.getByRole('menuitem', { name: 'Helligkeit/Kontrast', exact: true }).first().click();
   await expect(layerNames(page).first()).toHaveText('Helligkeit/Kontrast 1');
   await page.getByRole('region', { name: 'Eigenschaften' }).getByRole('spinbutton', { name: 'Helligkeit' }).fill('-150');
   await frames(page);

@@ -179,6 +179,7 @@ export class BildView {
       useBild.subscribe((s, prev) => {
         if (s.doc !== prev.doc || s.pixelRev !== prev.pixelRev) {
           this.preview = null;
+          compositor().unfreeze();
           if (s.pixelRev !== prev.pixelRev) compositor().invalidateMasks();
           if (s.doc) compositor().prune(s.doc);
           this.schedule('composite');
@@ -845,6 +846,8 @@ export class BildView {
     const px = bildPixels();
     const canvas = px.canvas(t.key);
     if (!canvas) return null;
+    // Während des Strichs ändern sich nur Ebene und Maske: das Bild darunter einmal zusammensetzen.
+    compositor().freezeBelow(this.preview ?? doc, doc.layers.findIndex((l) => l.id === t.layer.id));
     const o = kind === 'eraser' ? s.eraser : kind === 'stamp' ? s.stamp : s.brush;
     // Auf der Maske malt der Pinsel den Grauwert der Vordergrundfarbe, der Radiergummi den der Hintergrundfarbe.
     const erase = kind === 'eraser' && !t.isMask;
@@ -983,6 +986,7 @@ export class BildView {
   }
 
   private endPaint(g: PaintGesture): void {
+    compositor().unfreeze();
     const bounds = g.tiles.bounds();
     const cur = store().doc;
     this.lastPaint = { layerId: g.t.key, p: { x: g.last.x + g.t.ox, y: g.last.y + g.t.oy } };
