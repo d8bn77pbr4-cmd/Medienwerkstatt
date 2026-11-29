@@ -83,7 +83,8 @@ test('Recherche-Hub: anlegen, ausfüllen, verknüpfen, Projekt öffnen, zurücks
   await page.getByRole('dialog', { name: 'Recherche löschen?' }).getByRole('button', { name: 'Löschen', exact: true }).click();
   await expect(page).toHaveURL(/\/recherche$/);
   await expect(page.getByRole('link', { name: /Exposé \(Kopie\)/ })).toHaveCount(0);
-  await expect(page.getByRole('link', { name: /^Exposé/ })).toHaveCount(1);
+  // Nur freie Dokumente zählen (Auftrags-Entwürfe hängen vom gezogenen Auftrag und damit vom Datum ab).
+  await expect(page.locator('a[href*="/recherche/r-"]')).toHaveCount(1);
   expect(await axe(page), 'Liste nach Löschen').toEqual([]);
 });
 
