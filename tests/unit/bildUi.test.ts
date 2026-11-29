@@ -123,7 +123,8 @@ describe('App-Sammlung: Übersicht', () => {
     expect(latestOfApp(state([bild1]), 'schnitt')).toBeNull();
     expect(appFilterOf('bild')).toBe('bild');
     expect(appFilterOf('motion')).toBe('motion');
-    expect(appFilterOf('ton')).toBe('alle');
+    expect(appFilterOf('ton')).toBe('ton');
+    expect(appFilterOf('audio')).toBe('alle');
     expect(appFilterOf(null)).toBe('alle');
   });
 });

@@ -6,6 +6,8 @@ import type { AppState, LibraryBackend, LibraryFile, LibraryKind, LoadResult, Me
 import { uuid } from '../domain/uuid';
 import type { BildDoc } from '../domain/bild/types';
 import type { MotionDoc } from '../domain/motion/types';
+import { sanitizeTonDoc } from '../domain/ton/doc';
+import type { TonDoc } from '../domain/ton/types';
 import { parseMotionVersion, type MotionVersion } from '../domain/motion/version';
 import { parseBildVersion, type BildVersion } from '../domain/bild/version';
 
@@ -113,6 +115,20 @@ export class TauriBackend implements Backend {
     const v = parseMotionVersion(await call<unknown>('restore_motion_version', { dir, name }));
     if (!v) throw new CommandError('parse', 'Diese Version ist beschädigt');
     return v;
+  }
+  loadTon(dir: string): Promise<LoadResult<TonDoc>> {
+    return call('load_ton', { dir });
+  }
+  saveTon(dir: string, doc: TonDoc): Promise<void> {
+    return call('save_ton', { dir, doc });
+  }
+  saveTonVersion(dir: string, name: string): Promise<void> {
+    return call('save_ton_version', { dir, name });
+  }
+  async restoreTonVersion(dir: string, name: string): Promise<TonDoc> {
+    const doc = sanitizeTonDoc(await call<unknown>('restore_ton_version', { dir, name }));
+    if (!doc) throw new CommandError('parse', 'Diese Version ist beschädigt');
+    return doc;
   }
   clearRenderFrames(dir: string): Promise<void> {
     return call('clear_render_frames', { dir });

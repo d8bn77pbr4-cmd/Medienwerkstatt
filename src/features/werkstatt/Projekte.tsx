@@ -54,6 +54,7 @@ const APP_HINTS: Record<ProjectApp, string> = {
   schnitt: 'Videos schneiden: Clips, Timeline, Ton, Farbe, Export.',
   bild: 'Bilder gestalten: Ebenen, Pinsel, Text, Formen, Export als PNG oder JPG.',
   motion: 'Animieren: Komposition mit Text, Formen und Bildern, Keyframes, Rendern als MP4 oder ProRes.',
+  ton: 'Ton bearbeiten: Wellenform, Schneiden, Effekte, Lautheit, Export als WAV oder M4A.',
 };
 const CUSTOM = 'eigene';
 
@@ -68,6 +69,7 @@ function NewProjectSheet({ initialApp, onClose, onCreated }: { initialApp: Proje
   const create = useApp((s) => s.createProject);
   const createBild = useApp((s) => s.createBildProject);
   const createMotion = useApp((s) => s.createMotionProject);
+  const createTon = useApp((s) => s.createTonProject);
   const [app, setApp] = useState<ProjectApp>(initialApp);
   const [name, setName] = useState('');
   const [formatId, setFormatId] = useState(PROJECT_FORMATS[0].id);
@@ -89,6 +91,11 @@ function NewProjectSheet({ initialApp, onClose, onCreated }: { initialApp: Proje
     if (app === 'schnitt') {
       const format = (PROJECT_FORMATS.find((f) => f.id === formatId) ?? PROJECT_FORMATS[0]).format;
       const p = create(check.name, format);
+      if (p) onCreated(p);
+      return;
+    }
+    if (app === 'ton') {
+      const p = createTon(check.name);
       if (p) onCreated(p);
       return;
     }
@@ -148,7 +155,7 @@ function NewProjectSheet({ initialApp, onClose, onCreated }: { initialApp: Proje
       >
         <fieldset className="proj-apps">
           <legend>Programm</legend>
-          {(['schnitt', 'bild', 'motion'] as const).map((a) => (
+          {(['schnitt', 'bild', 'motion', 'ton'] as const).map((a) => (
             <label key={a} className={`proj-app-choice${app === a ? ' is-checked' : ''}`}>
               <input type="radio" name="neu-app" value={a} checked={app === a} aria-labelledby={`neu-app-${a}-name`} aria-describedby={`neu-app-${a}`} onChange={() => setApp(a)} />
               <span id={`neu-app-${a}-name`} className="proj-app-name">
@@ -179,7 +186,7 @@ function NewProjectSheet({ initialApp, onClose, onCreated }: { initialApp: Proje
               </label>
             ))}
           </fieldset>
-        ) : app === 'motion' ? (
+        ) : app === 'ton' ? null : app === 'motion' ? (
           <>
             <fieldset className="proj-formats">
               <legend>Vorlage</legend>
@@ -348,6 +355,7 @@ const FILTERS: { id: AppFilter; label: string }[] = [
   { id: 'schnitt', label: 'Schnitt' },
   { id: 'bild', label: 'Bild' },
   { id: 'motion', label: 'Motion' },
+  { id: 'ton', label: 'Ton' },
 ];
 
 function EntryRow({ e, now, statusOf, onOpen, onRename }: { e: ProjectEntry; now: number; statusOf: StatusOf; onOpen(): void; onRename?(): void }) {
@@ -359,7 +367,7 @@ function EntryRow({ e, now, statusOf, onOpen, onRename }: { e: ProjectEntry; now
           <span className="proj-main">
             <span className="proj-name">{p.name}</span>
             <span className="proj-meta">
-              {p.app === 'bild' ? bildSizeLabel(p.bild) : p.app === 'motion' ? motionSizeLabel(p.motion) : formatLabel(p.format)} · {openedText(p.openedAt, now)}
+              {p.app === 'bild' ? bildSizeLabel(p.bild) : p.app === 'motion' ? motionSizeLabel(p.motion) : p.app === 'ton' ? 'Audio' : formatLabel(p.format)} · {openedText(p.openedAt, now)}
             </span>
           </span>
           <span className="proj-side">
@@ -460,7 +468,7 @@ export function Projekte() {
             </div>
             {entries.length === 0 ? (
               <div className="proj-empty proj-empty-filter">
-                <p className="muted">{filter === 'bild' ? 'Noch kein Bild-Projekt. Leg eins an – etwa ein YouTube-Thumbnail oder ein Plakat.' : filter === 'motion' ? 'Noch kein Motion-Projekt. Leg eins an – etwa eine Bauchbinde oder ein Intro.' : 'Noch kein Schnitt-Projekt.'}</p>
+                <p className="muted">{filter === 'bild' ? 'Noch kein Bild-Projekt. Leg eins an – etwa ein YouTube-Thumbnail oder ein Plakat.' : filter === 'motion' ? 'Noch kein Motion-Projekt. Leg eins an – etwa eine Bauchbinde oder ein Intro.' : filter === 'ton' ? 'Noch kein Ton-Projekt. Leg eins an – etwa für ein Interview oder einen Podcast.' : 'Noch kein Schnitt-Projekt.'}</p>
                 {newButton}
               </div>
             ) : (
@@ -482,7 +490,7 @@ export function Projekte() {
       </div>
       {creating && (
         <NewProjectSheet
-          initialApp={filter === 'bild' || filter === 'motion' ? filter : 'schnitt'}
+          initialApp={filter === 'bild' || filter === 'motion' || filter === 'ton' ? filter : 'schnitt'}
           onClose={() => setCreating(false)}
           onCreated={(p) => {
             setCreating(false);

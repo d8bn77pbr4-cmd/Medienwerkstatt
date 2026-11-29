@@ -3,10 +3,12 @@ import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useApp } from '../../state/appStore';
 import { useBild } from '../../state/bildStore';
 import { useMotion } from '../../state/motionStore';
+import { useTon } from '../../state/tonStore';
 import { isBildTarget, openTarget } from '../../state/openProject';
 import { targetKey, useProject, type OpenTarget, type ProjectStatus } from '../../state/projectStore';
 import { BildWorkspace } from '../bild/BildWorkspace';
 import { MotionWorkspace } from '../motion/MotionWorkspace';
+import { TonWorkspace } from '../ton/TonWorkspace';
 import { chooseTarget, type WerkstattNav } from './chooseTarget';
 import { Workspace } from './Workspace';
 import './workspace.css';
@@ -41,14 +43,19 @@ export function Werkstatt() {
   const motionError = useMotion((s) => s.loadError);
   const motionProject = useMotion((s) => s.project);
   const motionSwitch = useMotion((s) => s.switchError);
+  const tonStatus = useTon((s) => s.status);
+  const tonError = useTon((s) => s.loadError);
+  const tonProject = useTon((s) => s.project);
+  const tonSwitch = useTon((s) => s.switchError);
   // Offen ist höchstens ein Projekt: im Bild-, im Motion-Programm oder im Schnitt (`openTarget` schließt die anderen).
   const bildOpen = useMemo<OpenTarget | null>(() => (bildProject ? { kind: 'free', project: bildProject } : null), [bildProject]);
   const motionOpen = useMemo<OpenTarget | null>(() => (motionProject ? { kind: 'free', project: motionProject } : null), [motionProject]);
-  const opened = bildOpen ?? motionOpen ?? schnittTarget;
-  const status: ProjectStatus = bildOpen ? bildStatus : motionOpen ? motionStatus : schnittStatus;
-  const loadError = bildOpen ? bildError : motionOpen ? motionError : schnittError;
+  const tonOpen = useMemo<OpenTarget | null>(() => (tonProject ? { kind: 'free', project: tonProject } : null), [tonProject]);
+  const opened = bildOpen ?? motionOpen ?? tonOpen ?? schnittTarget;
+  const status: ProjectStatus = bildOpen ? bildStatus : motionOpen ? motionStatus : tonOpen ? tonStatus : schnittStatus;
+  const loadError = bildOpen ? bildError : motionOpen ? motionError : tonOpen ? tonError : schnittError;
   const openedKey = opened ? targetKey(opened) : null;
-  const switchError = bildSwitch ?? motionSwitch ?? schnittSwitch;
+  const switchError = bildSwitch ?? motionSwitch ?? tonSwitch ?? schnittSwitch;
 
   const target = useMemo<OpenTarget | null>(
     () => (state ? chooseTarget(state, { assignmentId: wantedAssignment, projectId: wantedProject }, { target: opened, status }) : null),
@@ -67,6 +74,7 @@ export function Werkstatt() {
       void useProject.getState().flush();
       void useBild.getState().flush();
       void useMotion.getState().flush();
+      void useTon.getState().flush();
     },
     [],
   );
@@ -122,6 +130,7 @@ export function Werkstatt() {
     );
   }
   if (target.kind === 'free' && target.project.app === 'motion') return <MotionWorkspace project={target.project} />;
+  if (target.kind === 'free' && target.project.app === 'ton') return <TonWorkspace project={target.project} />;
   if (isBildTarget(target) && target.kind === 'free' && target.project.app === 'bild') return <BildWorkspace project={target.project} />;
   return <Workspace target={target} heading={heading} />;
 }

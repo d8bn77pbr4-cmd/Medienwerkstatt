@@ -8,10 +8,10 @@ import { uuid } from './uuid';
 /** Bildformat eines freien Projekts (= Format der ersten Sequenz). */
 export type ProjectFormat = { width: number; height: number; fps: number };
 
-/** Programme der Werkstatt (App-Leiste). Ton kommt später („Bald“). */
+/** Programme der Werkstatt (App-Leiste). */
 export type AppId = 'schnitt' | 'bild' | 'motion' | 'ton';
 /** Programme, in denen sich heute Projekte anlegen lassen. */
-export type ProjectApp = 'schnitt' | 'bild' | 'motion';
+export type ProjectApp = 'schnitt' | 'bild' | 'motion' | 'ton';
 
 export const APP_LABELS: Record<AppId, string> = { schnitt: 'Schnitt', bild: 'Bild', motion: 'Motion', ton: 'Ton' };
 
@@ -34,13 +34,16 @@ export type SchnittProject = FreeProjectBase & { app?: 'schnitt'; format: Projec
 export type BildProject = FreeProjectBase & { app: 'bild'; bild: BildSetup };
 /** Eigenes Motion-Projekt (Phase 2, Teil H): Komposition beim Anlegen; das Dokument liegt in `motion.json`. */
 export type MotionProject = FreeProjectBase & { app: 'motion'; motion: MotionSetup };
-export type FreeProject = SchnittProject | BildProject | MotionProject;
+/** Eigenes Ton-Projekt (Phase 2, Teil I): nur ein Name; das Dokument liegt in `ton.json`, die Arbeits-WAVs unter `Bearbeitung/`. */
+export type TonProject = FreeProjectBase & { app: 'ton' };
+export type FreeProject = SchnittProject | BildProject | MotionProject | TonProject;
 
 /** Programm eines freien Projekts (ohne Angabe: Schnitt). Auftragsprojekte sind immer Schnitt. */
-export const appOf = (p: FreeProject): ProjectApp => (p.app === 'bild' ? 'bild' : p.app === 'motion' ? 'motion' : 'schnitt');
+export const appOf = (p: FreeProject): ProjectApp => (p.app === 'bild' ? 'bild' : p.app === 'motion' ? 'motion' : p.app === 'ton' ? 'ton' : 'schnitt');
 export const isBildProject = (p: FreeProject): p is BildProject => p.app === 'bild';
-export const isSchnittProject = (p: FreeProject): p is SchnittProject => p.app !== 'bild' && p.app !== 'motion';
+export const isSchnittProject = (p: FreeProject): p is SchnittProject => p.app !== 'bild' && p.app !== 'motion' && p.app !== 'ton';
 export const isMotionProject = (p: FreeProject): p is MotionProject => p.app === 'motion';
+export const isTonProject = (p: FreeProject): p is TonProject => p.app === 'ton';
 
 /** Zuletzt geöffnetes Projekt (Start der Werkstatt). */
 export type OpenedRef = { kind: 'free' | 'assignment'; id: string };
@@ -87,6 +90,11 @@ export function newMotionProject(name: string, setup: MotionSetup, now: number, 
   return { ...base, folder: freeProjectFolder(base) };
 }
 
+export function newTonProject(name: string, now: number, id = `p-${uuid()}`): TonProject {
+  const base = { id, name, createdAt: now, openedAt: now, app: 'ton' as const };
+  return { ...base, folder: freeProjectFolder(base) };
+}
+
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
 
 /**
@@ -112,6 +120,10 @@ export function freeProjectsOf(raw: unknown): FreeProject[] {
       const motion = motionSetupOf(x.motion);
       if (!motion) continue;
       out.push({ ...(x as object), ...times, app: 'motion', motion } as MotionProject);
+      continue;
+    }
+    if (x.app === 'ton') {
+      out.push({ ...(x as object), ...times, app: 'ton' } as TonProject);
       continue;
     }
     if (x.app !== undefined && x.app !== 'schnitt') continue;

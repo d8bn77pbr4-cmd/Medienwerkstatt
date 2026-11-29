@@ -2,6 +2,7 @@ import type { BildDoc } from '../domain/bild/types';
 import type { BildVersion } from '../domain/bild/version';
 import type { MotionDoc } from '../domain/motion/types';
 import type { MotionVersion } from '../domain/motion/version';
+import type { TonDoc } from '../domain/ton/types';
 import type { AppState, LibraryBackend, LoadResult, Measurements, MediaItem, Project, Segment, UrlCheck, VersionInfo } from './types';
 
 export interface Backend {
@@ -38,6 +39,14 @@ export interface Backend {
   saveMotionVersion(dir: string, name: string): Promise<void>;
   /** Liest eine Motion-Version (Dokument und Bilder; schreibt nichts); unlesbar: Fehler. */
   restoreMotionVersion(dir: string, name: string): Promise<MotionVersion>;
+  /** Ton-Projekt: `ton.json` im Projektordner lesen (mit Rückfall auf die Sicherungskopie); fehlt sie, `value: null`. */
+  loadTon(dir: string): Promise<LoadResult<TonDoc>>;
+  /** `ton.json` atomar sichern; Rust lehnt ein ungültiges Dokument ab. WAVs schreibt `writeFile` (`Bearbeitung/<Name>.wav`). */
+  saveTon(dir: string, doc: TonDoc): Promise<void>;
+  /** Sicherungsversion: Kopie des gespeicherten `ton.json` in `Auto-Save/<name>` (die WAVs des Verlaufs bleiben in `Bearbeitung/`). */
+  saveTonVersion(dir: string, name: string): Promise<void>;
+  /** Liest eine Ton-Version (schreibt nichts); unlesbar: Fehler. */
+  restoreTonVersion(dir: string, name: string): Promise<TonDoc>;
   /** Löscht die Zwischenbilder `Render/frames/` des Projekts (fehlt der Ordner: nichts). */
   clearRenderFrames(dir: string): Promise<void>;
   /** Bytes einer PNG-/JPG-Datei unter dem Projekt-Stamm (Pixelebenen, platzierte Bilder); fehlt sie, `null`. */

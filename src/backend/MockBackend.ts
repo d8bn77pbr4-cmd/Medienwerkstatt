@@ -6,6 +6,9 @@ import { sanitizeBildDoc } from '../domain/bild/doc';
 import type { BildDoc } from '../domain/bild/types';
 import { sanitizeMotionDoc } from '../domain/motion/doc';
 import type { MotionDoc } from '../domain/motion/types';
+import { sanitizeTonDoc } from '../domain/ton/doc';
+import type { TonDoc } from '../domain/ton/types';
+import { encodeWav, parseWav } from '../domain/ton/wav';
 import { parseMotionVersion, type MotionVersion } from '../domain/motion/version';
 import { base64ToBytes, bytesToBase64, parseBildVersion, type BildVersion } from '../domain/bild/version';
 
@@ -18,6 +21,7 @@ const BAK1 = 'mw-state.bak1';
 const PROJECT_KEY = (dir: string) => `mw-project:${dir}`;
 const BILD_KEY = (dir: string) => `mw-bild:${dir}`;
 const MOTION_KEY = (dir: string) => `mw-motion:${dir}`;
+const TON_KEY = (dir: string) => `mw-ton:${dir}`;
 /** Pixelebenen (`…/Ebenen/<id>.png`) überleben im Mock-Modus ein Neuladen der Seite (localStorage, Base64). */
 const FILE_KEY = (path: string) => `mw-file:${path}`;
 const persistedFile = (path: string) => /\/(Ebenen|Bilder)\/[^/]+\.png$/.test(path);
@@ -189,6 +193,7 @@ export class MockBackend implements Backend {
   private files = new Map<string, Uint8Array>();
   private bilder = new Map<string, BildDoc>();
   private motions = new Map<string, MotionDoc>();
+  private tons = new Map<string, TonDoc>();
   /** Alle `runFfmpeg`-Aufrufe (Argumente) – E2E-Tests prüfen darüber das Rendern. */
   ffmpegCalls: string[][] = [];
   private blobUrls = new Map<string, string>();
@@ -312,6 +317,37 @@ export class MockBackend implements Backend {
     const version = v ? parseMotionVersion(JSON.parse(v.json)) : null;
     if (!version) throw { code: 'parse', message: v ? 'Diese Version ist beschädigt' : 'Version nicht gefunden' };
     return version;
+  }
+  async loadTon(dir: string): Promise<LoadResult<TonDoc>> {
+    const raw = readItem(TON_KEY(dir));
+    if (raw !== null) {
+      try {
+        return { value: JSON.parse(raw) as TonDoc, restoredFromBackup: false };
+      } catch {
+        /* defekt: wie ohne Dokument */
+      }
+    }
+    return { value: this.tons.get(dir) ?? null, restoredFromBackup: false };
+  }
+  async saveTon(dir: string, doc: TonDoc): Promise<void> {
+    if (!sanitizeTonDoc(doc)) throw { code: 'parse', message: 'Das Ton-Dokument ist nicht gültig' };
+    this.tons.set(dir, doc);
+    writeItem(TON_KEY(dir), JSON.stringify(doc));
+  }
+  async saveTonVersion(dir: string, name: string): Promise<void> {
+    checkVersionName(name);
+    const doc = this.tons.get(dir);
+    if (!doc) throw { code: 'io', message: 'Kein gespeichertes Ton-Dokument' };
+    const map = this.projectVersions.get(dir) ?? new Map<string, StoredVersion>();
+    this.projectVersions.set(dir, map);
+    putVersion(map, name, JSON.stringify(doc));
+  }
+  async restoreTonVersion(dir: string, name: string): Promise<TonDoc> {
+    checkVersionName(name);
+    const v = this.projectVersions.get(dir)?.get(name);
+    const doc = v ? sanitizeTonDoc(JSON.parse(v.json)) : null;
+    if (!doc) throw { code: 'parse', message: v ? 'Diese Version ist beschädigt' : 'Version nicht gefunden' };
+    return doc;
   }
   async clearRenderFrames(dir: string): Promise<void> {
     for (const path of [...this.files.keys()]) if (path.startsWith(`${dir}/Render/frames/`)) this.files.delete(path);
@@ -464,10 +500,31 @@ export class MockBackend implements Backend {
   };
   async runFfmpeg(args: string[], _durationSec: number, onProgress: (p: number) => void): Promise<void> {
     this.ffmpegCalls.push([...args]);
+    this.fakeWavOutput(args);
     for (const p of EXPORT_STEPS) {
       await new Promise((r) => setTimeout(r, EXPORT_STEP_MS));
       onProgress(p);
     }
+  }
+  /**
+   * Ton-Tests: Endet die Ausgabe auf `.wav`, legt der Mock sie an – eine Kopie der WAV-Eingabe, sonst ein 2-s-Sinuston (440 Hz, Stereo, 48 kHz).
+   * Der Wiedergabe-Cache der alten Datei wird verworfen (Zwischenschritte werden überschrieben).
+   */
+  private fakeWavOutput(args: string[]): void {
+    const out = args[args.length - 1];
+    if (!/\.wav$/i.test(out ?? '')) return;
+    const iIn = args.indexOf('-i');
+    const src = iIn >= 0 ? this.files.get(args[iIn + 1]) : undefined;
+    let bytes = src && parseWav(src) ? src : null;
+    if (!bytes) {
+      const n = 96000;
+      const tone = Float32Array.from({ length: n }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / 48000));
+      bytes = encodeWav({ sampleRate: 48000, channels: [tone, tone] });
+    }
+    this.files.set(out, bytes);
+    const url = this.blobUrls.get(out);
+    if (url) URL.revokeObjectURL(url);
+    this.blobUrls.delete(out);
   }
   /**
    * Fixture statt Messung: 1920×1080, 25 fps, H.264/AAC, Länge = Ende der letzten Einstellung, Belichtung neutral.

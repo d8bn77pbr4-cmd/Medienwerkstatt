@@ -23,6 +23,8 @@ const BILD_FILE: &str = "bild.json";
 const BILD_LAYER_DIR: &str = "Ebenen";
 /// Dokument eines Motion-Projekts (Komposition, Ebenen, Keyframes); Bilder liegen unter `Bilder/`, Render unter `Render/`.
 const MOTION_FILE: &str = "motion.json";
+/// Dokument eines Ton-Projekts (Verlauf der Arbeits-WAVs, Marken); die WAVs liegen unter `Bearbeitung/`, Ausgaben unter `Export/`.
+const TON_FILE: &str = "ton.json";
 /// Zwischenbilder des Renderns (PNG je Bild); werden nach dem Kodieren gelöscht.
 const RENDER_FRAMES_DIR: &str = "Render/frames";
 /// Größte Seitenlänge eines Bild-Dokuments in Pixeln (wie `BILD_MAX_SIDE` in TypeScript).
@@ -554,6 +556,91 @@ pub async fn restore_motion_version(app: AppHandle, dir: String, name: String) -
             return Err(CmdError::new("parse", "Diese Version ist beschädigt"));
         }
         Ok(v)
+    })
+    .await
+}
+
+// ---------- Ton-Projekte ----------
+
+/// Form eines Ton-Dokuments: Version 1, Abtastrate und Kanalzahl, `current` ein Eintrag des Verlaufs, alle Pfade
+/// `Bearbeitung/<einfacher Name>.wav`, höchstens 20 Schritte. Die Feinprüfung macht die Oberfläche beim Laden.
+fn valid_ton_path(p: &str) -> bool {
+    p.strip_prefix("Bearbeitung/")
+        .and_then(|n| n.strip_suffix(".wav"))
+        .is_some_and(|n| {
+            !n.is_empty()
+                && n.len() <= 80
+                && n.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+        })
+}
+
+fn valid_ton_value(v: &Value) -> bool {
+    let int = |k: &str, lo: u64, hi: u64| {
+        v.get(k)
+            .and_then(Value::as_u64)
+            .is_some_and(|n| (lo..=hi).contains(&n))
+    };
+    let Some(history) = v.get("history").and_then(Value::as_array) else {
+        return false;
+    };
+    let path_of = |s: &Value| s.get("path").and_then(Value::as_str).map(str::to_owned);
+    let current = v.get("current").and_then(Value::as_str);
+    v.get("version") == Some(&json!(1))
+        && int("sampleRate", 8000, 384_000)
+        && int("channels", 1, 8)
+        && !history.is_empty()
+        && history.len() <= 20
+        && history
+            .iter()
+            .all(|s| path_of(s).is_some_and(|p| valid_ton_path(&p)))
+        && current.is_some_and(|c| history.iter().any(|s| path_of(s).as_deref() == Some(c)))
+}
+
+fn valid_ton_shape(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(bytes).is_ok_and(|v| valid_ton_value(&v))
+}
+
+#[tauri::command]
+pub async fn load_ton(app: AppHandle, dir: String) -> CmdResult<Loaded> {
+    let path = project_dir_checked(&app, &dir)?.join(TON_FILE);
+    blocking(move || load_json(&path, valid_ton_shape)).await
+}
+
+/// Sichert `ton.json` atomar (mit Sicherungskopien); ein ungültiges Dokument wird abgelehnt.
+#[tauri::command]
+pub async fn save_ton(app: AppHandle, dir: String, doc: Value) -> CmdResult<()> {
+    if !valid_ton_value(&doc) {
+        return Err(CmdError::new("parse", "Das Ton-Dokument ist nicht gültig"));
+    }
+    let path = project_dir_checked(&app, &dir)?.join(TON_FILE);
+    blocking(move || save_json(&path, &doc)).await
+}
+
+/// Kopiert das gespeicherte `ton.json` nach `Auto-Save/<name>`. Die WAVs des Verlaufs bleiben in `Bearbeitung/` und werden nie gelöscht.
+#[tauri::command]
+pub async fn save_ton_version(app: AppHandle, dir: String, name: String) -> CmdResult<()> {
+    let doc = project_dir_checked(&app, &dir)?.join(TON_FILE);
+    let target = project_versions_dir(&app, &dir)?;
+    blocking(move || {
+        if !valid_ton_shape(&fs::read(&doc)?) {
+            return Err(CmdError::new("parse", "Ton-Dokument ist nicht gültig"));
+        }
+        versions::save_version(&doc, &target, &name, versions::KEEP_VERSIONS)
+    })
+    .await
+}
+
+/// Liest eine Ton-Version; geschrieben wird nichts.
+#[tauri::command]
+pub async fn restore_ton_version(app: AppHandle, dir: String, name: String) -> CmdResult<Value> {
+    let target = project_versions_dir(&app, &dir)?;
+    blocking(move || {
+        let bytes = versions::read_version(&target, &name)?;
+        if !valid_ton_shape(&bytes) {
+            return Err(CmdError::new("parse", "Diese Version ist beschädigt"));
+        }
+        serde_json::from_slice::<Value>(&bytes).map_err(|e| CmdError::new("parse", e.to_string()))
     })
     .await
 }
@@ -1254,6 +1341,40 @@ mod tests {
             assert!(!valid_bild_value(&v), "{layer}");
         }
         assert!(!valid_bild_shape(b"{kaputt"));
+    }
+
+    #[test]
+    fn ton_shape_is_checked() {
+        let ok = json!({"version":1,"sampleRate":48000,"channels":2,"current":"Bearbeitung/schritt-2.wav",
+            "history":[{"label":"Original","path":"Bearbeitung/original.wav"},{"label":"Fade","path":"Bearbeitung/schritt-2.wav"}]});
+        assert!(valid_ton_value(&ok));
+        assert!(valid_ton_shape(ok.to_string().as_bytes()));
+        for (key, val) in [
+            ("version", json!(2)),
+            ("sampleRate", json!(100)),
+            ("channels", json!(0)),
+            ("channels", json!(9)),
+            ("current", json!("Bearbeitung/anderes.wav")),
+            ("history", json!([])),
+            ("history", json!([{"label":"x","path":"../x.wav"}])),
+            (
+                "history",
+                json!([{"label":"x","path":"Bearbeitung/a/b.wav"}]),
+            ),
+            ("history", json!([{"label":"x","path":"Bearbeitung/a.mp3"}])),
+        ] {
+            let mut v = ok.clone();
+            v[key] = val;
+            assert!(!valid_ton_value(&v), "{key}");
+        }
+        let long: Vec<Value> = (0..21)
+            .map(|i| json!({"label":"s","path":format!("Bearbeitung/s{i}.wav")}))
+            .collect();
+        let mut v = ok.clone();
+        v["history"] = Value::Array(long);
+        v["current"] = json!("Bearbeitung/s0.wav");
+        assert!(!valid_ton_value(&v), "höchstens 20 Schritte");
+        assert!(!valid_motion_value(&ok));
     }
 
     #[test]

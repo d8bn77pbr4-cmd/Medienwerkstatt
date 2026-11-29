@@ -830,6 +830,85 @@ mod tests {
         );
     }
 
+    const TON_DIR: &str = "/Users/x/Movies/Medienwerkstatt/A01_X/Bearbeitung";
+
+    #[test]
+    fn ffmpeg_args_allow_ton_effects() {
+        // Effektketten des Ton-Programms (wie `effectFilter` sie baut), je als `-af` auf einer WAV im Projekt.
+        let out = format!("{TON_DIR}/schritt-2.wav");
+        for chain in [
+            "highpass=f=80,lowpass=f=12000,equalizer=f=1000:t=q:w=1:g=3",
+            "acompressor=threshold=0.125:ratio=3:attack=20:release=250:makeup=1.413",
+            "afftdn=nr=14:nf=-50",
+            "deesser=i=0.5:m=0.5:f=0.5:s=o",
+            "aecho=0.8:0.9:500|900|1400:0.45|0.35|0.25",
+            "loudnorm=I=-14:TP=-1:LRA=11:measured_I=-20.5:measured_TP=-3:measured_LRA=7:measured_thresh=-30.5:offset=0:linear=true",
+            "anull",
+        ] {
+            let a = args(&[
+                "-y", "-ss", "1.5", "-t", "5", "-i", &format!("{TON_DIR}/schritt-1.wav"), "-vn", "-af", chain, "-ar", "48000",
+                "-c:a", "pcm_f32le", &out,
+            ]);
+            assert!(validate_ffmpeg_args(&roots(), &a).is_ok(), "{chain}");
+        }
+        // Video-Eingabe: Ton ziehen und als AAC/M4A oder 24-Bit-WAV ausgeben.
+        let m4a = args(&[
+            "-y",
+            "-i",
+            &out,
+            "-vn",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "256k",
+            "-movflags",
+            "+faststart",
+            "/Users/x/Movies/Medienwerkstatt/A01_X/Export/a.m4a",
+        ]);
+        assert!(validate_ffmpeg_args(&roots(), &m4a).is_ok());
+        let ex = args(&[
+            "-y",
+            "-i",
+            "/Users/x/v.mov",
+            "-vn",
+            "-map",
+            "0:a:0",
+            "-c:a",
+            "pcm_f32le",
+            &out,
+        ]);
+        assert!(validate_ffmpeg_args(&roots(), &ex).is_ok());
+    }
+
+    #[test]
+    fn ffmpeg_args_keep_dangerous_audio_filters_out() {
+        // Filter, die Dateien lesen oder Programme laden, bleiben auch in Audioketten gesperrt; die Ausgabe bleibt unter den Wurzeln.
+        for f in [
+            "afir=dry=1",
+            "amovie=/etc/passwd",
+            "ladspa=file=x",
+            "lv2=p=x",
+            "afreqshift=shift=1",
+            "asendcmd=c=x",
+        ] {
+            let chain = format!("loudnorm=I=-14,{f}");
+            assert_eq!(
+                code(&["-i", "a", "-af", &chain, OUT]),
+                "invalid_args",
+                "{f}"
+            );
+        }
+        assert_eq!(
+            code(&["-i", "a", "-af", "loudnorm=I=-14", "/etc/x.wav"]),
+            "invalid_path"
+        );
+        // Enthält ein Filter ein ';' vor einem gesperrten Namen, greift die Prüfung ebenfalls.
+        assert_eq!(
+            code(&["-i", "a", "-af", "aecho=0.8:0.9:60:0.4;amovie=x", OUT]),
+            "invalid_args"
+        );
+    }
+
     #[test]
     fn ffmpeg_args_allow_keyframe_export() {
         // Aufbau wie `buildExport` für einen Clip mit Keyframes (Hald-CLUT, Deckkraft, Skalierung, Drehung, Position, Lautstärke).

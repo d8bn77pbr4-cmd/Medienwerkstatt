@@ -1,8 +1,9 @@
 import type { Backend } from '../backend/Backend';
-import { isBildProject, isMotionProject } from '../domain/projects';
+import { isBildProject, isMotionProject, isTonProject } from '../domain/projects';
 import { useApp } from './appStore';
 import { useBild } from './bildStore';
 import { useMotion } from './motionStore';
+import { useTon } from './tonStore';
 import { refOf, targetKey, useProject, type OpenTarget } from './projectStore';
 
 /** Ziel gehört zum Bildprogramm (freies Projekt mit `app: 'bild'`). */
@@ -17,9 +18,17 @@ export const isMotionTarget = (t: OpenTarget): boolean => t.kind === 'free' && i
  * `openedAt`) – nur ein bereitstehendes Projekt zählt.
  */
 export async function openTarget(t: OpenTarget, backend?: Backend): Promise<boolean> {
+  if (t.kind === 'free' && isTonProject(t.project)) {
+    const project = t.project;
+    if (!(await useProject.getState().close()) || !(await useBild.getState().close()) || !(await useMotion.getState().close())) return false;
+    const ok = await useTon.getState().open(project, backend);
+    const s = useTon.getState();
+    if (ok && s.status === 'ready' && s.project?.id === project.id) useApp.getState().noteOpened(refOf(t));
+    return ok;
+  }
   if (t.kind === 'free' && isMotionProject(t.project)) {
     const project = t.project;
-    if (!(await useProject.getState().close()) || !(await useBild.getState().close())) return false;
+    if (!(await useProject.getState().close()) || !(await useBild.getState().close()) || !(await useTon.getState().close())) return false;
     const ok = await useMotion.getState().open(project, backend);
     const s = useMotion.getState();
     if (ok && s.status === 'ready' && s.project?.id === project.id) useApp.getState().noteOpened(refOf(t));
@@ -27,13 +36,13 @@ export async function openTarget(t: OpenTarget, backend?: Backend): Promise<bool
   }
   if (t.kind === 'free' && isBildProject(t.project)) {
     const project = t.project;
-    if (!(await useProject.getState().close()) || !(await useMotion.getState().close())) return false;
+    if (!(await useProject.getState().close()) || !(await useMotion.getState().close()) || !(await useTon.getState().close())) return false;
     const ok = await useBild.getState().open(project, backend);
     const s = useBild.getState();
     if (ok && s.status === 'ready' && s.project?.id === project.id) useApp.getState().noteOpened(refOf(t));
     return ok;
   }
-  if (!(await useBild.getState().close()) || !(await useMotion.getState().close())) return false;
+  if (!(await useBild.getState().close()) || !(await useMotion.getState().close()) || !(await useTon.getState().close())) return false;
   const ok = await useProject.getState().open(t, backend);
   const s = useProject.getState();
   if (ok && s.status === 'ready' && s.target && targetKey(s.target) === targetKey(t)) useApp.getState().noteOpened(refOf(t));

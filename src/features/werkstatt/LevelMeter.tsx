@@ -9,7 +9,7 @@ const FLOOR_DB = -60;
  * Kurzzeit-Lautheit (3 s) und integrierte Lautheit als Näherung. Läuft per rAF und schreibt direkt
  * ins DOM (keine CSS-Übergänge, kein React-Rendern je Bild).
  */
-export function LevelMeter({ engine }: { engine: PlaybackEngine }) {
+export function LevelMeter({ engine }: { engine: Pick<PlaybackEngine, 'analyser' | 'isPlaying'> }) {
   const bar = useRef<HTMLDivElement>(null);
   const peak = useRef<HTMLSpanElement>(null);
   const short = useRef<HTMLSpanElement>(null);
