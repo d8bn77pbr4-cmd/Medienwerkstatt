@@ -33,7 +33,23 @@ const Kunde = z.object({
   profile: KundenProfil,
 });
 
-const ThemaKategorie = z.enum(['gesellschaft', 'geschichte', 'wissen', 'medien', 'nischen']);
+const ThemaKategorie = z.enum([
+  'gesellschaft',
+  'geschichte',
+  'wissen',
+  'medien',
+  'nischen',
+  'psychologie',
+  'biografie',
+  'truecrime',
+  'wirtschaft',
+  'konflikte',
+  'linguistik',
+  'sport',
+  'kunst',
+  'musik',
+  'umwelt',
+]);
 
 /** Thema für Aufträge mit Meinung, Geschichte, Erklären (nur neutrale Rahmung, keine erfundenen Fakten). */
 const Thema = z.object({
@@ -50,7 +66,23 @@ const Thema = z.object({
 });
 
 /** Mindestzahl Themen je Kategorie. */
-export const MIN_THEMEN: Record<z.infer<typeof ThemaKategorie>, number> = { gesellschaft: 14, geschichte: 12, wissen: 16, medien: 8, nischen: 10 };
+export const MIN_THEMEN: Record<z.infer<typeof ThemaKategorie>, number> = {
+  gesellschaft: 14,
+  geschichte: 12,
+  wissen: 16,
+  medien: 8,
+  nischen: 10,
+  psychologie: 6,
+  biografie: 6,
+  truecrime: 6,
+  wirtschaft: 6,
+  konflikte: 6,
+  linguistik: 6,
+  sport: 6,
+  kunst: 6,
+  musik: 6,
+  umwelt: 6,
+};
 
 /** Kanal: bestimmt Format und Lautheit der zugehörigen Anlässe. */
 const Kanal = z.object({
@@ -115,7 +147,7 @@ const Recherche = z.object({
 export const CatalogsSchema = z
   .object({
     kunden: z.array(Kunde).min(28),
-    themen: z.array(Thema).min(60),
+    themen: z.array(Thema).min(120),
     kanaele: z.array(Kanal),
     anlaesse: z.array(Anlass),
     haken: z.array(Haken).min(15),

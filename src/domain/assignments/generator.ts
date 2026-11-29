@@ -1,6 +1,7 @@
 import { pick, rng, weighted } from '../rng';
 import type { Level, Rules } from '../chef/rules';
 import { loadCatalogs, type Anlass, type Catalogs, type HakenEintrag, type Kanal, type Kunde, type Thema } from './catalogs';
+import { FIELD_IDS } from './fields';
 import { fileNameFor, padNumber } from './naming';
 import type {
   Assignment,
@@ -56,15 +57,28 @@ const WORLD_TEMPLATE: Record<ThemaKategorie, ResearchTemplateId> = {
   wissen: 'erklaer',
   medien: 'erklaer',
   nischen: 'erklaer',
+  // Glücksrad-Felder (Phase 2): geschichtliche Felder → Dossier, Erklärfelder → Erklärvideo-Konzept
+  psychologie: 'erklaer',
+  biografie: 'geschichte',
+  truecrime: 'geschichte',
+  wirtschaft: 'geschichte',
+  konflikte: 'geschichte',
+  linguistik: 'erklaer',
+  sport: 'geschichte',
+  kunst: 'erklaer',
+  musik: 'erklaer',
+  umwelt: 'erklaer',
 };
 const EXPOSE_SHARE = 0.25;
+/** Porträts und Kriminalfälle werden öfter als Film-Exposé (Dokumentarkonzept) verlangt. */
+const EXPOSE_SHARE_BY_FIELD: Partial<Record<ThemaKategorie, number>> = { biografie: 0.5, truecrime: 0.5 };
 
 /** Wie viele Aufträge nach hinten ein Thema nicht wiederkehrt, und wie oft dieselbe Kategorie hintereinander vorkommen darf. */
 const TOPIC_MEMORY = 20;
 const MAX_SAME_KATEGORIE_IN_ROW = 2;
 
-/** Aufträge davor, soweit für Abwechslung nötig (`number` und `topic`). */
-export type AssignmentHistory = readonly Pick<Assignment, 'number' | 'topic'>[];
+/** Aufträge davor, soweit für Abwechslung nötig (`number`, `topic` und `slot`). */
+export type AssignmentHistory = readonly Pick<Assignment, 'number' | 'topic' | 'slot'>[];
 
 const SIZE_ORDER: ShotSize[] = ['totale', 'halbtotale', 'halbnah', 'nah', 'gross', 'detail'];
 const SIZE_LABEL: Record<ShotSize, string> = {
@@ -232,7 +246,8 @@ function topicOf(t: Thema): AssignmentTopic {
   return { id: t.id, kategorie: t.kategorie, titel: t.titel, hintergrund: t.hintergrund, leitfragen: [...t.leitfragen], schlagwoerter: [...t.schlagwoerter], einstieg: [...t.einstieg] };
 }
 
-const WORLDS: WorldId[] = ['betrieb', 'gesellschaft', 'geschichte', 'wissen', 'medien', 'nischen'];
+/** Welten des Startauftrags (Verfahren nach Nummer, `rules.worldWeights`). */
+const WORLDS = ['betrieb', 'gesellschaft', 'geschichte', 'wissen', 'medien', 'nischen'] as const satisfies readonly WorldId[];
 
 /** Die letzten `n` früheren Aufträge (neueste zuerst). */
 function recentBefore(history: AssignmentHistory, number: number, n: number): AssignmentHistory {
@@ -260,6 +275,33 @@ export function drawWorld(installId: string, number: number, rules: Rules, histo
   return weighted(rw, weights);
 }
 
+/** Themenfeld eines früheren Auftrags: das gezogene Feld, sonst das Themengebiet, sonst Kundenauftrag. */
+export function fieldOf(a: Pick<Assignment, 'topic' | 'slot'>): WorldId {
+  return a.slot?.field ?? a.topic?.kategorie ?? 'betrieb';
+}
+
+/**
+ * Zieht das Themenfeld eines Glücksrad-Slots nach `rules.wheelWeights` aus einem eigenen Zufallsstrom
+ * (`installId#slotId#welt`): Für denselben Slot und denselben Verlauf kommt immer dasselbe Feld heraus, das Rad kann
+ * also nicht neu gewürfelt werden. Abwechslung: dasselbe Feld höchstens zweimal hintereinander, und ein Feld, dessen
+ * Themen in den letzten 20 Aufträgen alle vorkamen, scheidet aus (so wiederholt sich kein Thema innerhalb von 20).
+ */
+export function drawField(installId: string, slotId: string, number: number, rules: Rules, catalogs: Catalogs, history: AssignmentHistory = []): WorldId {
+  const rw = rng(`${installId}#${slotId}#welt`);
+  const blocked = new Set<WorldId>();
+  const last = recentBefore(history, number, MAX_SAME_KATEGORIE_IN_ROW);
+  if (last.length === MAX_SAME_KATEGORIE_IN_ROW && last.every(h => fieldOf(h) === fieldOf(last[0]))) blocked.add(fieldOf(last[0]));
+  const used = new Set(recentBefore(history, number, TOPIC_MEMORY).flatMap(h => (h.topic ? [h.topic.id] : [])));
+  for (const f of FIELD_IDS) {
+    if (f === 'betrieb') continue;
+    if (catalogs.themen.filter(t => t.kategorie === f).every(t => used.has(t.id))) blocked.add(f);
+  }
+  let weights = FIELD_IDS.map(f => [f, rules.wheelWeights[f]] as [WorldId, number]);
+  const allowed = weights.filter(([f]) => !blocked.has(f));
+  if (allowed.some(([, x]) => x > 0)) weights = allowed;
+  return weighted(rw, weights);
+}
+
 /** Thema der Kategorie, das in den letzten Aufträgen nicht vorkam (gibt es keins mehr, das am längsten nicht gezogene). */
 function pickTopic(r: () => number, catalogs: Catalogs, kategorie: ThemaKategorie, recent: AssignmentHistory): Thema {
   const pool = catalogs.themen.filter(t => t.kategorie === kategorie);
@@ -270,8 +312,19 @@ function pickTopic(r: () => number, catalogs: Catalogs, kategorie: ThemaKategori
   return pool.find(t => t.id === oldestFirst[0]) ?? pick(r, pool);
 }
 
+/** Glücksrad-Angaben: `slotId` (ohne `starter`) zieht Feld und Zufallsstrom aus dem Slot statt aus der Nummer. */
+export interface GenerateOptions {
+  /** Slot des Glücksrads (`2026-11-23`) oder `start` beim Startauftrag. */
+  slotId?: string;
+  /** Der Auftrag wurde nach 24 h von selbst ausgegeben (die Dreh-Animation steht noch aus). */
+  auto?: boolean;
+  /** Startauftrag beim ersten Start: bleibt beim Verfahren nach Nummer (Welt aus `worldWeights`). */
+  starter?: boolean;
+}
+
 /**
- * Erzeugt einen Auftrag deterministisch aus `rng(installId + '#' + number)` (kein Date.now, kein Math.random).
+ * Erzeugt einen Auftrag deterministisch aus `rng(installId + '#' + number)` (kein Date.now, kein Math.random);
+ * mit `opts.slotId` (Glücksrad) aus `rng(installId + '#' + slotId)`, sodass das Ergebnis eines Slots feststeht.
  * `deadline` und `expiresAt` sind Platzhalter (= issuedAt); `schedule.tick` setzt sie samt Status.
  * Typen außerhalb von AVAILABLE_TYPES (ton, bild, motion) werden ignoriert, auch wenn sie in `available` stehen.
  * `history`: frühere Aufträge, damit Themen sich nicht wiederholen und eine Kategorie nicht mehr als zweimal in Folge
@@ -286,11 +339,13 @@ export function generateAssignment(
   catalogs: Catalogs,
   rules: Rules,
   history: AssignmentHistory = [],
+  opts: GenerateOptions = {},
 ): Assignment {
-  const r = rng(`${installId}#${number}`);
+  const bySlot = opts.slotId !== undefined && !opts.starter;
+  const r = rng(`${installId}#${bySlot ? opts.slotId : number}`);
   const types = available.filter(t => AVAILABLE_TYPES.includes(t));
   if (types.length === 0) throw new Error('generateAssignment: keine unterstützten Typen verfügbar');
-  const world = drawWorld(installId, number, rules, history);
+  const world = bySlot ? drawField(installId, opts.slotId!, number, rules, catalogs, history) : drawWorld(installId, number, rules, history);
 
   const kombiRoll = r();
   const kombi =
@@ -303,7 +358,7 @@ export function generateAssignment(
   const id = `A${padNumber(number)}`;
   const thema = world === 'betrieb' ? undefined : pickTopic(r, catalogs, world, recentBefore(history, number, TOPIC_MEMORY));
   /** Vorlage des Themas (ein Zufallswert; nur bei Themen-Aufträgen gezogen). */
-  const topicTemplate = (t: Thema): ResearchTemplateId => (r() < EXPOSE_SHARE ? 'expose' : WORLD_TEMPLATE[t.kategorie]);
+  const topicTemplate = (t: Thema): ResearchTemplateId => (r() < (EXPOSE_SHARE_BY_FIELD[t.kategorie] ?? EXPOSE_SHARE) ? 'expose' : WORLD_TEMPLATE[t.kategorie]);
 
   let partial: Pick<Assignment, 'type' | 'occasion' | 'title' | 'briefing' | 'hook' | 'deliverables' | 'shootingNotes'>;
 
@@ -366,6 +421,7 @@ export function generateAssignment(
     level,
     client,
     ...(thema ? { topic: topicOf(thema) } : {}),
+    ...(opts.slotId !== undefined ? { slot: { id: opts.slotId, field: world, auto: opts.auto === true, revealed: opts.auto !== true } } : {}),
     status: 'open',
     submissions: [],
     ...partial,

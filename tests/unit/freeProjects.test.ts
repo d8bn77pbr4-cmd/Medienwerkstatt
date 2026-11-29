@@ -40,7 +40,8 @@ const asAssignment = (a: Assignment): OpenTarget => ({ kind: 'assignment', assig
 /** Gespeicherter Stand wie vor Phase 1.1: ohne `projects` und `lastOpened`. */
 function oldState(): AppState {
   return {
-    version: 1, installId: 'alt', createdAt: t0 - 1000, schedule: { nextIssueAt: t0 + 72 * 60 * MIN, nextNumber: 2, vacations: [] },
+    version: 1, installId: 'alt', createdAt: t0 - 1000, // Stand der Phase 1: 72-h-Takt (`nextIssueAt`), wird beim Laden in den Slot-Takt übernommen
+    schedule: { nextIssueAt: t0 + 72 * 60 * MIN, nextNumber: 2, vacations: [] } as unknown as AppState['schedule'],
     assignments: [assignment('A01')], evaluations: [], showreel: [], settings: { theme: 'dark', autosaveMinutes: 10, gemini: { enabled: false, model: null }, devTimeOffsetMs: 0 },
     checklist: { A01: ['x'] }, research: {},
   };

@@ -11,6 +11,8 @@ const catalogs = loadCatalogs();
 const rules = loadRules();
 const NOW = 1_700_000_000_000;
 const KATEGORIEN = Object.keys(MIN_THEMEN) as ThemaKategorie[];
+/** Welten des Startauftrags (Verfahren nach Nummer, `worldWeights`); die zehn Glücksrad-Felder kommen nur über Slots (wheel.test.ts). */
+const START_WELTEN: ThemaKategorie[] = ['gesellschaft', 'geschichte', 'wissen', 'medien', 'nischen'];
 
 /** Folge von Aufträgen mit Verlauf wie in der App. */
 function series(install: string, count: number, level: Level = 2, from = 1, r = rules): Assignment[] {
@@ -23,8 +25,8 @@ const worldOf = (a: Assignment): WorldId => a.topic?.kategorie ?? 'betrieb';
 const sentences = (t: string) => t.split(/(?<=[^0-9][.!?])\s+/).filter(Boolean);
 
 describe('Themenkatalog', () => {
-  it('mindestens 60 Themen, je Kategorie die Mindestzahl, IDs eindeutig', () => {
-    expect(catalogs.themen.length).toBeGreaterThanOrEqual(60);
+  it('mindestens 120 Themen, je Kategorie die Mindestzahl, IDs eindeutig', () => {
+    expect(catalogs.themen.length).toBeGreaterThanOrEqual(120);
     for (const k of KATEGORIEN) expect(catalogs.themen.filter(t => t.kategorie === k).length, k).toBeGreaterThanOrEqual(MIN_THEMEN[k]);
     expect(new Set(catalogs.themen.map(t => t.id)).size).toBe(catalogs.themen.length);
     expect(new Set(catalogs.themen.map(t => t.titel)).size).toBe(catalogs.themen.length);
@@ -67,7 +69,7 @@ describe('Themenkatalog', () => {
     expect(CatalogsSchema.safeParse({ ...raw, themen: catalogs.themen.filter(t => t.kategorie !== 'medien') }).success).toBe(false);
     expect(CatalogsSchema.safeParse({ ...raw, themen: [...catalogs.themen, catalogs.themen[0]] }).success).toBe(false);
     expect(CatalogsSchema.safeParse({ ...raw, themen: catalogs.themen.map((t, i) => (i === 0 ? { ...t, leitfragen: t.leitfragen.slice(0, 2) } : t)) }).success).toBe(false);
-    expect(CatalogsSchema.safeParse({ ...raw, themen: catalogs.themen.map((t, i) => (i === 0 ? { ...t, kategorie: 'sport' } : t)) }).success).toBe(false);
+    expect(CatalogsSchema.safeParse({ ...raw, themen: catalogs.themen.map((t, i) => (i === 0 ? { ...t, kategorie: 'astrologie' } : t)) }).success).toBe(false);
   });
 });
 
@@ -133,7 +135,9 @@ describe('Welten im Generator', () => {
     expect(share('gesellschaft')).toBeGreaterThan(0.12);
     expect(share('geschichte')).toBeGreaterThan(0.08);
     expect(share('wissen')).toBeGreaterThan(0.08);
-    for (const k of KATEGORIEN) expect(share(k), k).toBeGreaterThan(0);
+    for (const k of START_WELTEN) expect(share(k), k).toBeGreaterThan(0);
+    // die neuen Glücksrad-Felder zieht nur das Rad (Slots), nicht der Startauftrag
+    for (const k of KATEGORIEN.filter(x => !START_WELTEN.includes(x))) expect(share(k), k).toBe(0);
   });
   it('deterministisch: gleicher Seed und gleicher Verlauf → gleiche Aufträge', () => {
     expect(series('welten', 40)).toEqual(series('welten', 40));
@@ -174,7 +178,7 @@ describe('Welten im Generator', () => {
       if (!a.topic) continue;
       for (const d of a.deliverables.filter(x => x.kind === 'research')) {
         (seen[a.topic.kategorie] ??= new Set()).add(d.researchTemplate!);
-        const erlaubt = { gesellschaft: 'meinung', geschichte: 'geschichte', wissen: 'erklaer', medien: 'erklaer', nischen: 'erklaer' }[a.topic.kategorie];
+        const erlaubt = { gesellschaft: 'meinung', geschichte: 'geschichte', wissen: 'erklaer', medien: 'erklaer', nischen: 'erklaer' }[a.topic.kategorie as 'gesellschaft'];
         expect([erlaubt, 'expose']).toContain(d.researchTemplate);
       }
     }

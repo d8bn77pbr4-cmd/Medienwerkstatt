@@ -37,7 +37,7 @@ afterEach(() => {
 
 describe('attachLifecycle', () => {
   it('tickt jede Minute', () => {
-    now += 72 * H;
+    now += 4 * 24 * H; // Fr 10:00: der Donnerstags-Slot ist seit 24 h überfällig und wird automatisch ausgegeben
     vi.advanceTimersByTime(59_000);
     expect(numbers()).toEqual([1]);
     vi.advanceTimersByTime(1_000);
@@ -45,13 +45,13 @@ describe('attachLifecycle', () => {
   });
 
   it('focus löst tickNow aus', () => {
-    now += 72 * H;
+    now += 4 * 24 * H;
     window.dispatchEvent(new Event('focus'));
     expect(numbers()).toEqual([1, 2]);
   });
 
   it('sichtbar werden löst tickNow aus, unsichtbar speichert', async () => {
-    now += 72 * H;
+    now += 4 * 24 * H;
     setVisibility('visible');
     expect(numbers()).toEqual([1, 2]);
     const spy = vi.spyOn(backend, 'saveState');
@@ -69,7 +69,7 @@ describe('attachLifecycle', () => {
 
   it('Aufräumen entfernt Intervall und Listener', () => {
     detach();
-    now += 72 * H;
+    now += 4 * 24 * H;
     vi.advanceTimersByTime(120_000);
     window.dispatchEvent(new Event('focus'));
     setVisibility('visible');

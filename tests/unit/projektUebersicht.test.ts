@@ -22,7 +22,7 @@ function assignment(id: string, deliverables: Deliverable[], o: Partial<Assignme
 const free = (name: string, id: string) => newFreeProject(name, PROJECT_FORMATS[0].format, t0, id);
 function oldState(): AppState {
   return {
-    version: 1, installId: 'x', createdAt: t0, schedule: { nextIssueAt: t0, nextNumber: 3, vacations: [] },
+    version: 1, installId: 'x', createdAt: t0, schedule: { nextIssueAt: t0, nextNumber: 3, vacations: [] } as unknown as AppState['schedule'],
     assignments: [], evaluations: [], showreel: [], settings: { theme: 'auto', autosaveMinutes: 10, gemini: { enabled: false, model: null }, devTimeOffsetMs: 0 },
     checklist: {}, research: {},
   };

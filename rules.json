@@ -1,9 +1,37 @@
 {
-  "schedule": { "intervalHours": 72, "deadlineHour": 18, "lateWindowHours": 72, "maxOpen": 3, "vacationDaysPerYear": 14 },
+  "schedule": {
+    "slotWeekdays": [1, 4],
+    "slotHour": 0,
+    "autoAfterHours": 24,
+    "deadlineHour": 18,
+    "minWorkHours": 48,
+    "starterHours": 72,
+    "lateWindowHours": 72,
+    "maxOpen": 2,
+    "vacationDaysPerYear": 14
+  },
   "typeWeights": { "video": 40, "ton": 15, "bild": 15, "motion": 10, "research": 20 },
   "lengthTolerancePct": [10, 7.5, 5, 3, 2],
   "kombiShareFromLevel2": 0.3,
   "worldWeights": { "betrieb": 40, "gesellschaft": 20, "geschichte": 15, "wissen": 15, "medien": 5, "nischen": 5 },
+  "wheelWeights": {
+    "betrieb": 18,
+    "gesellschaft": 8,
+    "geschichte": 7,
+    "wissen": 7,
+    "medien": 4,
+    "nischen": 3,
+    "psychologie": 6,
+    "biografie": 7,
+    "truecrime": 6,
+    "wirtschaft": 5,
+    "konflikte": 5,
+    "linguistik": 4,
+    "sport": 6,
+    "kunst": 5,
+    "musik": 4,
+    "umwelt": 5
+  },
   "levels": [
     { "min": 0, "name": "Probetag" },
     { "min": 300, "name": "Praktikum" },

@@ -62,13 +62,20 @@ describe('init', () => {
     expect(st().assignments[0]).toEqual(first);
   });
 
-  it('tickNow nach +72 h gibt Auftrag #2 aus', async () => {
+  it('tickNow gibt Auftrag #2 erst 24 h nach Beginn des Donnerstags-Slots automatisch aus', async () => {
     const clock = stubClock();
     await app().init(new MockBackend(), clock);
+    // Do 26.11. 10:00: der Slot ist drehbar, aber noch nicht abgelaufen
     clock.advance(72 * H);
     app().tickNow();
+    expect(st().assignments.map((a) => a.number)).toEqual([1]);
+    // Fr 27.11. 10:00: seit Fr 00:00 überfällig → Ausgabe zum Zeitpunkt 00:00, als „automatisch“ vermerkt
+    clock.advance(24 * H);
+    app().tickNow();
     expect(st().assignments.map((a) => a.number)).toEqual([1, 2]);
-    expect(st().assignments[1].issuedAt).toBe(t0 + 72 * H);
+    expect(st().assignments[1].issuedAt).toBe(Date.parse('2026-11-27T00:00:00+01:00'));
+    expect(st().assignments[1].slot).toMatchObject({ id: '2026-11-26', auto: true, revealed: false });
+    expect(st().assignments[1].deadline).toBe(Date.parse('2026-11-30T18:00:00+01:00'));
     expect(st().schedule.nextNumber).toBe(3);
   });
 
@@ -178,7 +185,7 @@ describe('Aktionen und Selektoren', () => {
   it('openAssignments und activeAssignment (früheste Frist)', async () => {
     const clock = stubClock();
     await app().init(new MockBackend(), clock);
-    clock.advance(72 * H);
+    clock.advance(4 * 24 * H);
     app().tickNow();
     const open = openAssignments(app());
     expect(open.map((a) => a.number)).toEqual([1, 2]);
@@ -233,9 +240,9 @@ describe('Aktionen und Selektoren', () => {
     const clock: Clock = { now: () => base + offset };
     await app().init(new MockBackend(), clock);
     // Der Store liest den Versatz aus den Einstellungen; die Uhr im Test folgt ihm.
-    offset = 80 * H;
-    app().setDevTimeOffset(80 * H);
-    expect(st().settings.devTimeOffsetMs).toBe(80 * H);
+    offset = 96 * H;
+    app().setDevTimeOffset(96 * H);
+    expect(st().settings.devTimeOffsetMs).toBe(96 * H);
     expect(st().assignments.map((a) => a.number)).toEqual([1, 2]);
   });
 });
@@ -311,22 +318,105 @@ describe('Speicherfehler', () => {
 });
 
 describe('Themen-Aufträge im Store (Phase 1.1, 3b)', () => {
-  it('der Verlauf fließt in die Ausgabe: viele Aufträge nacheinander ohne Themen-Wiederholung und mit Steckbrief', async () => {
+  it('der Verlauf fließt in die Ausgabe: viele Slots nacheinander ohne Themen-Wiederholung, mit Steckbrief und Feld', async () => {
     const clock = stubClock();
     await app().init(new MockBackend(), clock, { installId: 'store-themen' });
-    // 150 Ausgaben in einem Durchlauf (alle 72 Stunden): der Verlauf enthält auch die im selben Durchlauf ausgegebenen
-    clock.advance(149 * 72 * H);
-    app().tickNow();
+    // 120 Slots nacheinander (Mo/Do): jeder Auftrag wird sofort „bewertet“, damit der nächste Platz frei ist.
+    // Der Verlauf fließt in die Ausgabe, auch die Aufträge aus früheren Durchläufen zählen.
+    for (let i = 0; i < 120 * 8 && st().assignments.length < 120; i++) {
+      clock.advance(12 * H);
+      useApp.setState({
+        state: {
+          ...st(),
+          assignments: st().assignments.map((a) => (a.status === 'open' ? { ...a, status: 'evaluated' as const, submissions: [{ at: a.issuedAt + H, evaluationId: null, isCorrection: false }] } : a)),
+        },
+      });
+      app().tickNow();
+    }
     const list = [...st().assignments].sort((a, b) => a.number - b.number);
-    expect(list).toHaveLength(150);
+    expect(list).toHaveLength(120);
     expect(list.every((a) => a.client.profile !== undefined)).toBe(true);
+    expect(list.every((a) => a.slot !== undefined)).toBe(true);
     expect(list.filter((a) => a.topic).length).toBeGreaterThan(50);
+    expect(new Set(list.map((a) => a.slot!.field)).size).toBeGreaterThan(10);
     let run = 1;
     list.forEach((a, i) => {
       const id = a.topic?.id;
       if (id) expect(list.slice(Math.max(0, i - 20), i).some((x) => x.topic?.id === id), `Auftrag ${a.number}`).toBe(false);
-      run = i > 0 && a.topic && a.topic.kategorie === list[i - 1].topic?.kategorie ? run + 1 : 1;
-      expect(run).toBeLessThanOrEqual(2);
+      // Slots: dasselbe Feld höchstens zweimal hintereinander (der Startauftrag zieht noch nach dem alten Verfahren)
+      run = i > 1 && a.slot!.field === list[i - 1].slot!.field ? run + 1 : 1;
+      expect(run, `Auftrag ${a.number}`).toBeLessThanOrEqual(2);
     });
+  });
+});
+
+describe('Glücksrad im Store (Phase 2)', () => {
+  it('Stand der Phase 1 (72-h-Takt) lädt: Aufträge und Fristen unverändert, nextIssueAt entfällt, nächster Slot Mo/Do', async () => {
+    const issuedAt = Date.parse('2026-11-22T10:00:00+01:00');
+    const first = JSON.parse(JSON.stringify(
+      // Auftrag wie in Phase 1.1 gespeichert (ohne `slot`)
+      { id: 'A01', number: 1, issuedAt, baseDeadline: Date.parse('2026-11-25T18:00:00+01:00'), deadline: Date.parse('2026-11-25T18:00:00+01:00'), expiresAt: Date.parse('2026-11-28T18:00:00+01:00'),
+        level: 1, type: 'research', client: { name: 'Hofladen', branche: 'Laden' }, occasion: 'Recherche: Exposé', title: 'Exposé', briefing: 'x',
+        hook: { id: 'h', text: 'y', verify: 'self' }, deliverables: [{ id: 'recherche', kind: 'research', label: 'Exposé', researchTemplate: 'expose' }], shootingNotes: [], status: 'open', submissions: [] },
+    ));
+    const old = {
+      version: 1, installId: 'phase1', createdAt: issuedAt, schedule: { nextIssueAt: issuedAt + 72 * H, nextNumber: 2, vacations: [] },
+      assignments: [first], evaluations: [], showreel: [], settings: { theme: 'auto', autosaveMinutes: 10, gemini: { enabled: false, model: null }, devTimeOffsetMs: 0 },
+      checklist: {}, research: {},
+    };
+    localStorage.setItem('mw-state', JSON.stringify(old));
+    const clock = stubClock(Date.parse('2026-11-24T09:00:00+01:00')); // Di 24.11.
+    await app().init(new MockBackend(), clock);
+    expect(st().assignments).toHaveLength(1);
+    expect(st().assignments[0]).toMatchObject({ id: 'A01', deadline: first.deadline, expiresAt: first.expiresAt, baseDeadline: first.baseDeadline });
+    expect(st().schedule).toEqual({ nextSlotAt: Date.parse('2026-11-26T00:00:00+01:00'), spun: [], missed: [], vacations: [], nextNumber: 2 });
+    expect('nextIssueAt' in st().schedule).toBe(false);
+  });
+
+  it('frisch installiert: Startauftrag sofort, dann Slot-Dreh (spinWheel) und erneutes Drehen abgelehnt', async () => {
+    const clock = stubClock();
+    await app().init(new MockBackend(), clock, { installId: 'rad-store' });
+    expect(st().assignments.map((a) => a.slot?.id)).toEqual(['start']);
+    expect(st().schedule.nextSlotAt).toBe(Date.parse('2026-11-26T00:00:00+01:00'));
+    // vor Do 00:00 gibt es nichts zu drehen
+    expect(app().spinWheel('2026-11-26')).toBeNull();
+    clock.advance(3 * 24 * H + 4 * H); // Do 26.11. 14:00
+    const a = app().spinWheel('2026-11-26');
+    expect(a).not.toBeNull();
+    expect(a).toMatchObject({ number: 2, issuedAt: clock.now(), deadline: Date.parse('2026-11-30T18:00:00+01:00'), slot: { id: '2026-11-26', auto: false, revealed: true } });
+    expect(st().assignments).toHaveLength(2);
+    expect(st().schedule.spun).toContain('2026-11-26');
+    expect(app().spinWheel('2026-11-26')).toBeNull();
+    expect(st().assignments).toHaveLength(2);
+  });
+
+  it('das Ergebnis eines Slots steht fest: gleiche Installation und Slot → gleicher Auftrag, auch nach Neustart', async () => {
+    const run = async () => {
+      resetAppForTests();
+      localStorage.clear();
+      const clock = stubClock();
+      await app().init(new MockBackend(), clock, { installId: 'rad-fest' });
+      clock.advance(3 * 24 * H + 4 * H);
+      return app().spinWheel('2026-11-26');
+    };
+    const x = await run();
+    const y = await run();
+    expect(x).not.toBeNull();
+    expect(y).toEqual(x);
+  });
+
+  it('automatisch ausgegeben: Animation steht aus (revealed false), markRevealed setzt sie und ältere ungezeigte', async () => {
+    const clock = stubClock();
+    await app().init(new MockBackend(), clock, { installId: 'rad-auto' });
+    clock.advance(4 * 24 * H); // Fr 27.11. 10:00: Do-Slot automatisch
+    app().tickNow();
+    const auto = st().assignments.find((a) => a.slot?.auto);
+    expect(auto?.slot).toMatchObject({ id: '2026-11-26', auto: true, revealed: false });
+    app().markRevealed(auto!.id);
+    expect(st().assignments.find((a) => a.id === auto!.id)?.slot?.revealed).toBe(true);
+    // zweites Mal ändert nichts (gleiche Referenz)
+    const before = app().state;
+    app().markRevealed(auto!.id);
+    expect(app().state).toBe(before);
   });
 });

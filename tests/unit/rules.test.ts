@@ -5,7 +5,10 @@ import rulesJson from '../../rules.json';
 describe('loadRules', () => {
   const rules = loadRules();
   it('Fahrplan und Stufen laut Spec §8.1/§9.4', () => {
-    expect(rules.schedule).toEqual({ intervalHours: 72, deadlineHour: 18, lateWindowHours: 72, maxOpen: 3, vacationDaysPerYear: 14 });
+    // Phase 2 (Glücksrad): Slots Mo/Do 00:00, 24 h bis zur automatischen Ausgabe, Frist 18:00, höchstens 2 offene Aufträge
+    expect(rules.schedule).toEqual({
+      slotWeekdays: [1, 4], slotHour: 0, autoAfterHours: 24, deadlineHour: 18, minWorkHours: 48, starterHours: 72, lateWindowHours: 72, maxOpen: 2, vacationDaysPerYear: 14,
+    });
     expect(rules.lengthTolerancePct).toEqual([10, 7.5, 5, 3, 2]);
     expect(rules.kombiShareFromLevel2).toBe(0.3);
     expect(rules.levels.map(l => l.min)).toEqual([0, 300, 800, 1500, 2500]);

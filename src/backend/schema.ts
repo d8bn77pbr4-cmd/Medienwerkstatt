@@ -7,7 +7,9 @@ export const AppStateSchema = z.looseObject({
   installId: z.string().min(1),
   createdAt: z.number(),
   schedule: z.looseObject({
-    nextIssueAt: z.number(),
+    // Phase 2: Slot-Takt (`nextSlotAt`), davor 72-h-Takt (`nextIssueAt`); beides ist lesbar und wird beim Laden übernommen.
+    nextIssueAt: z.number().optional(),
+    nextSlotAt: z.number().optional(),
     nextNumber: z.number(),
     vacations: z.array(z.looseObject({ start: z.number(), end: z.number() })),
   }),

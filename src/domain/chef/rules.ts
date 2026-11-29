@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import rulesJson from '../../../rules.json';
+import { FIELD_IDS } from '../assignments/fields';
 
 export type Level = 1 | 2 | 3 | 4 | 5;
 
@@ -61,9 +62,23 @@ const researchQualityPoints = z.object({
 });
 
 export const RulesSchema = z.object({
+  /**
+   * Glücksrad-Takt (Phase 2): an `slotWeekdays` (0 = Sonntag … 6 = Samstag) beginnt um `slotHour` ein Slot. Du drehst
+   * selbst, bis `autoAfterHours` nach dem Beginn vergangen sind; danach gibt die App den Auftrag von selbst aus.
+   * Frist = Beginn des nächsten Slot-Tages um `deadlineHour`, mindestens aber `minWorkHours` nach der Ausgabe;
+   * der Startauftrag (erster Start) bekommt `starterHours`. Mehr als `maxOpen` offene Aufträge gibt es nie.
+   */
   schedule: z.object({
-    intervalHours: z.number().positive(),
+    slotWeekdays: z
+      .array(z.number().int().min(0).max(6))
+      .min(1)
+      .max(7)
+      .refine(d => new Set(d).size === d.length, { message: 'slotWeekdays: jeder Wochentag höchstens einmal' }),
+    slotHour: z.number().int().min(0).max(23),
+    autoAfterHours: z.number().positive(),
     deadlineHour: z.number().int().min(0).max(23),
+    minWorkHours: z.number().positive(),
+    starterHours: z.number().positive(),
     lateWindowHours: z.number().positive(),
     maxOpen: z.number().int().positive(),
     vacationDaysPerYear: z.number().int().positive(),
@@ -71,7 +86,11 @@ export const RulesSchema = z.object({
   typeWeights: z.object({ video: z.number(), ton: z.number(), bild: z.number(), motion: z.number(), research: z.number() }),
   lengthTolerancePct: z.array(z.number()).length(5),
   kombiShareFromLevel2: z.number().min(0).max(1),
-  /** Gewichte der „Welten“ (Betrieb oder Themenbereich); mindestens eine Welt braucht ein Gewicht über 0. */
+  /** Gewichte der Glücksrad-Felder (Kundenauftrag und 15 Themenfelder); mindestens ein Feld braucht ein Gewicht über 0. */
+  wheelWeights: z
+    .record(z.enum(FIELD_IDS), z.number().min(0))
+    .refine(w => Object.values(w).some(x => x > 0), { message: 'wheelWeights: mindestens ein Gewicht über 0' }),
+  /** Gewichte der „Welten“ des Startauftrags (Betrieb oder die ersten fünf Themenbereiche); mindestens eine Welt braucht ein Gewicht über 0. */
   worldWeights: z
     .object({
       betrieb: z.number().min(0),

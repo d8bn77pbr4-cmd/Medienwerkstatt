@@ -3,7 +3,7 @@ import type { Backend } from '../backend/Backend';
 import { isValidState } from '../backend/schema';
 import { AUTOSAVE_CHOICES, DEFAULT_AUTOSAVE_MINUTES, type AppState, type Assignment, type AutosaveMinutes } from '../backend/types';
 import { AVAILABLE_TYPES, generateAssignment, loadCatalogs } from '../domain/assignments/generator';
-import { canAddVacation, tick, type ScheduleState, type Vacation } from '../domain/assignments/schedule';
+import { canAddVacation, migrateSchedule, nextSlotStart, spin, tick, type IssueMeta, type ScheduleState, type Vacation } from '../domain/assignments/schedule';
 import { account, type AccountResult } from '../domain/chef/account';
 import { canCorrect, type CorrectionRefusal } from '../domain/chef/correction';
 import type { Evaluation } from '../domain/chef/types';
@@ -48,6 +48,13 @@ export interface AppStore {
   init(backend: Backend, clock: Clock, opts?: InitOptions): Promise<void>;
   /** Fällige Aufträge ausgeben, Fristen prüfen. Jede Minute und beim Fokussieren des Fensters. */
   tickNow(): void;
+  /**
+   * Glücksrad drehen (Phase 2): gibt den Auftrag des Slots aus, falls er gerade „drehbar“ ist. Das Ergebnis steht mit dem
+   * Slot fest (kein Neuwürfeln); `null`, wenn der Slot nicht (mehr) drehbar ist.
+   */
+  spinWheel(slotId: string): Assignment | null;
+  /** Die Dreh-Animation eines automatisch ausgegebenen Auftrags wurde gezeigt (auch ältere ungezeigte gelten dann als gesehen). */
+  markRevealed(assignmentId: string): void;
   saveResearch(assignmentId: string, deliverableId: string, doc: ResearchDoc): void;
   /** Abgabe prüfen, messen und bewerten (Spec §9.1); nur für offene Aufträge. */
   submit(assignmentId: string, selfChecks: SelfChecks, onProgress?: (message: string) => void, gemini?: GeminiChoice): Promise<Evaluation>;
@@ -113,10 +120,12 @@ function cancelTimer() {
 }
 
 /** Fehlende Felder älterer Stände auffüllen. */
-function normalize(s: AppState): AppState {
+function normalize(s: AppState, now: number): AppState {
   const lastOpened = s.lastOpened && (s.lastOpened.kind === 'free' || s.lastOpened.kind === 'assignment') && typeof s.lastOpened.id === 'string' ? s.lastOpened : undefined;
   const out: AppState = {
     ...s,
+    // Stand vor dem Glücksrad (`nextIssueAt`): in den Slot-Takt übernehmen, Aufträge und Fristen bleiben
+    schedule: migrateSchedule(s.schedule, now, loadRules()),
     evaluations: s.evaluations ?? [],
     assignments: s.assignments ?? [],
     showreel: s.showreel ?? [],
@@ -140,7 +149,8 @@ function freshState(installId: string, now: number): AppState {
     version: 1,
     installId,
     createdAt: now,
-    schedule: { nextIssueAt: now, nextNumber: 1, vacations: [] },
+    // Startauftrag sofort (Probetag); danach folgen die Slots Mo/Do 00:00
+    schedule: { nextSlotAt: nextSlotStart(now, loadRules()), spun: [], missed: [], vacations: [], nextNumber: 1, starterAt: now },
     assignments: [],
     evaluations: [],
     showreel: [],
@@ -148,29 +158,29 @@ function freshState(installId: string, now: number): AppState {
     checklist: {},
     research: {},
     projects: [],
-  });
+  }, now);
 }
 
 /** Läuft `tick` auf dem Zustand; gibt dieselbe Referenz zurück, wenn sich nichts ändert. */
 function ticked(s: AppState, now: number): AppState {
   const rules = loadRules();
-  const catalogs = loadCatalogs();
   const level = account(s.evaluations, s.assignments, rules).level;
   // Frühere Aufträge (auch die in diesem Durchlauf ausgegebenen) sorgen dafür, dass sich Themen nicht wiederholen.
   const issued: Assignment[] = [];
-  const r = tick(
-    s.schedule,
-    s.assignments,
-    now,
-    (number, issuedAt) => {
-      const a = generateAssignment(s.installId, number, issuedAt, level, AVAILABLE_TYPES, catalogs, rules, [...s.assignments, ...issued]);
-      issued.push(a);
-      return a;
-    },
-    rules,
-  );
+  const r = tick(s.schedule, s.assignments, now, issuer(s, level, issued), rules);
   if (!r.changed) return s;
   return { ...s, schedule: r.schedule, assignments: r.assignments };
+}
+
+/** Erzeuger für `tick` und `spin`: der Auftrag eines Slots folgt aus Installations-ID, Slot und Verlauf (deterministisch). */
+function issuer(s: AppState, level: ReturnType<typeof account>['level'], issued: Assignment[]) {
+  const rules = loadRules();
+  const catalogs = loadCatalogs();
+  return (number: number, issuedAt: number, meta: IssueMeta): Assignment => {
+    const a = generateAssignment(s.installId, number, issuedAt, level, AVAILABLE_TYPES, catalogs, rules, [...s.assignments, ...issued], meta);
+    issued.push(a);
+    return a;
+  };
 }
 
 export const useApp = create<AppStore>()((set, get) => {
@@ -264,7 +274,7 @@ export const useApp = create<AppStore>()((set, get) => {
     let base: AppState;
     let fresh = false;
     if (loaded.value && isValidState(loaded.value)) {
-      base = normalize(loaded.value);
+      base = normalize(loaded.value, clock.now());
     } else {
       fresh = true;
       base = freshState(opts.installId ?? uuid(), clock.now());
@@ -313,6 +323,33 @@ export const useApp = create<AppStore>()((set, get) => {
       const clock = get().clock;
       if (!clock) return;
       commit((s) => ticked(s, clock.now()));
+    },
+
+    spinWheel(slotId) {
+      const clock = get().clock;
+      if (!clock) return null;
+      let result: Assignment | null = null;
+      commit((s) => {
+        const now = clock.now();
+        const cur = ticked(s, now);
+        const level = account(cur.evaluations, cur.assignments, loadRules()).level;
+        const r = spin(cur.schedule, cur.assignments, now, slotId, issuer(cur, level, []), loadRules());
+        if (!r.ok) return cur;
+        result = r.assignment;
+        return { ...cur, schedule: r.schedule, assignments: r.assignments };
+      });
+      return result;
+    },
+
+    markRevealed(assignmentId) {
+      commit((s) => {
+        const target = s.assignments.find((a) => a.id === assignmentId);
+        if (!target?.slot || target.slot.revealed) return s;
+        return {
+          ...s,
+          assignments: s.assignments.map((a) => (a.slot && !a.slot.revealed && a.number <= target.number ? { ...a, slot: { ...a.slot, revealed: true } } : a)),
+        };
+      });
     },
 
     saveResearch(assignmentId, deliverableId, doc) {
