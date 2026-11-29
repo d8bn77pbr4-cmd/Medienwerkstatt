@@ -4,7 +4,7 @@ import type { Backend } from '../backend/Backend';
 import type { VersionInfo } from '../backend/types';
 import { projectFolderFor } from '../domain/assignments/naming';
 import type { Assignment, ShotSize } from '../domain/assignments/types';
-import { folderOf, isBildProject, type FreeProject, type OpenedRef } from '../domain/projects';
+import { folderOf, isBildProject, isMotionProject, type FreeProject, type OpenedRef } from '../domain/projects';
 import { History } from '../domain/timeline/history';
 import { sanitizeProject } from '../domain/timeline/schema';
 import { newSequence, withFormat } from '../domain/timeline/sequence';
@@ -179,7 +179,7 @@ function isProject(v: unknown): v is Project {
 function freshProject(t: OpenTarget): Project | null {
   if (t.kind === 'free') {
     // Bild-Projekte öffnet `useBild`, nie der Schnitt.
-    if (isBildProject(t.project)) return null;
+    if (isBildProject(t.project) || isMotionProject(t.project)) return null;
     const { format, name, id } = t.project;
     const seq = newSequence({ width: format.width, height: format.height, fps: format.fps, name });
     return { version: 1, freeProjectId: id, media: [], sequences: [seq], activeSequenceId: seq.id, exports: [] };

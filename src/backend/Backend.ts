@@ -1,5 +1,6 @@
 import type { BildDoc } from '../domain/bild/types';
 import type { BildVersion } from '../domain/bild/version';
+import type { MotionDoc } from '../domain/motion/types';
 import type { AppState, LibraryBackend, LoadResult, Measurements, MediaItem, Project, Segment, UrlCheck, VersionInfo } from './types';
 
 export interface Backend {
@@ -28,6 +29,16 @@ export interface Backend {
   saveBildVersion(dir: string, name: string): Promise<void>;
   /** Liest eine Bild-Version (schreibt nichts). */
   restoreBildVersion(dir: string, name: string): Promise<BildVersion>;
+  /** Motion-Projekt: `motion.json` im Projektordner lesen (mit Rückfall auf die Sicherungskopie); fehlt sie, `value: null`. */
+  loadMotion(dir: string): Promise<LoadResult<MotionDoc>>;
+  /** `motion.json` atomar sichern; Rust lehnt ein ungültiges Dokument ab. Bilder schreibt `writeFile` (`Bilder/<id>.png`). */
+  saveMotion(dir: string, doc: MotionDoc): Promise<void>;
+  /** Sicherungsversion: Kopie des gespeicherten `motion.json` in `Auto-Save/<name>` (gleiche Liste `listProjectVersions`). */
+  saveMotionVersion(dir: string, name: string): Promise<void>;
+  /** Liest eine Motion-Version (schreibt nichts); unlesbar: Fehler. */
+  restoreMotionVersion(dir: string, name: string): Promise<MotionDoc>;
+  /** Löscht die Zwischenbilder `Render/frames/` des Projekts (fehlt der Ordner: nichts). */
+  clearRenderFrames(dir: string): Promise<void>;
   /** Bytes einer PNG-/JPG-Datei unter dem Projekt-Stamm (Pixelebenen, platzierte Bilder); fehlt sie, `null`. */
   readImageFile(path: string): Promise<Uint8Array | null>;
   /** Auswahldialog „Bild platzieren …“ (PNG, JPG); abgebrochen = leere Liste. */

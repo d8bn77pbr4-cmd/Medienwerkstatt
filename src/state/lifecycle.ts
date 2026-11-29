@@ -1,6 +1,7 @@
 import { useApp } from './appStore';
 import { attachAutosave, attachSaveShortcut } from './autosave';
 import { useBild } from './bildStore';
+import { useMotion } from './motionStore';
 import { useProject } from './projectStore';
 
 /**
@@ -14,6 +15,7 @@ export function attachLifecycle(): () => void {
     void useApp.getState().flush();
     void useProject.getState().flush();
     void useBild.getState().flush();
+    void useMotion.getState().flush();
   };
   const onVisibility = () => {
     if (document.visibilityState === 'hidden') flush();

@@ -12,8 +12,9 @@ import type { ResearchDoc } from '../domain/chef/research';
 import { newResearchDoc, normalizeResearchDocs, RESEARCH_TITLE_MAX, type ResearchDocEntry, type ResearchDocTemplate } from '../domain/researchDocs';
 import { loadRules } from '../domain/chef/rules';
 import type { Clock } from '../domain/time';
-import { checkProjectName, freeProjectsOf, isBildProject, newBildProject, newFreeProject, type BildProject, type OpenedRef, type ProjectFormat, type SchnittProject } from '../domain/projects';
+import { checkProjectName, freeProjectsOf, isBildProject, isMotionProject, newBildProject, newMotionProject, newFreeProject, type BildProject, type MotionProject, type OpenedRef, type ProjectFormat, type SchnittProject } from '../domain/projects';
 import type { BildSetup } from '../domain/bild/types';
+import type { MotionSetup } from '../domain/motion/types';
 import { prepareFrames, type GeminiPreparation } from './geminiFrames';
 import type { GeminiChoice } from './gemini';
 import { loadProjectFor } from './projectAccess';
@@ -96,6 +97,8 @@ export interface AppStore {
   createProject(name: string, format: ProjectFormat): SchnittProject | null;
   /** Bild-Projekt anlegen (Größe, Auflösung, Hintergrund); `null` bei ungültigem Namen. Sichert sofort. */
   createBildProject(name: string, setup: BildSetup): BildProject | null;
+  /** Motion-Projekt anlegen (Komposition: Größe, Bildrate, Länge, Hintergrund); `null` bei ungültigem Namen. Sichert sofort. */
+  createMotionProject(name: string, setup: MotionSetup): MotionProject | null;
   /** Bild-Projekt: neue Dokumentgröße nach dem Freistellen (für die Projektübersicht). */
   setBildSize(id: string, width: number, height: number): void;
   /** Anzeigenamen eines freien Projekts ändern (der Ordner bleibt). `false` bei ungültigem Namen. */
@@ -472,7 +475,7 @@ export const useApp = create<AppStore>()((set, get) => {
       const s = get().state;
       const clock = get().clock;
       const free = s?.projects?.find((p) => p.id === freeProjectId);
-      if (!s || !clock || !backend || !free || isBildProject(free)) return Promise.reject(new Error('Das Projekt wurde nicht gefunden.'));
+      if (!s || !clock || !backend || !free || isBildProject(free) || isMotionProject(free)) return Promise.reject(new Error('Das Projekt wurde nicht gefunden.'));
       const b = backend;
       const p = (async () => {
         const evaluation = await runPractice({ backend: b, rules: loadRules(), freeProjectId, format: free.format, project, at: clock.now(), onProgress });
@@ -569,6 +572,17 @@ export const useApp = create<AppStore>()((set, get) => {
       const check = checkProjectName(name);
       if (!s || !clock || !check.ok) return null;
       const p = newBildProject(check.name, setup, clock.now());
+      commit((cur) => ({ ...cur, projects: [...(cur.projects ?? []), p] }));
+      void flush();
+      return p;
+    },
+
+    createMotionProject(name, setup) {
+      const s = get().state;
+      const clock = get().clock;
+      const check = checkProjectName(name);
+      if (!s || !clock || !check.ok) return null;
+      const p = newMotionProject(check.name, setup, clock.now());
       commit((cur) => ({ ...cur, projects: [...(cur.projects ?? []), p] }));
       void flush();
       return p;

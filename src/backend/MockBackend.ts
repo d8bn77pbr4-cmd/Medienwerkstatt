@@ -4,6 +4,8 @@ import type { AppState, LibraryBackend, LibraryFile, LibraryKind, LoadResult, Me
 import { uuid } from '../domain/uuid';
 import { sanitizeBildDoc } from '../domain/bild/doc';
 import type { BildDoc } from '../domain/bild/types';
+import { sanitizeMotionDoc } from '../domain/motion/doc';
+import type { MotionDoc } from '../domain/motion/types';
 import { base64ToBytes, bytesToBase64, parseBildVersion, type BildVersion } from '../domain/bild/version';
 
 /**
@@ -14,9 +16,10 @@ const KEY = 'mw-state';
 const BAK1 = 'mw-state.bak1';
 const PROJECT_KEY = (dir: string) => `mw-project:${dir}`;
 const BILD_KEY = (dir: string) => `mw-bild:${dir}`;
+const MOTION_KEY = (dir: string) => `mw-motion:${dir}`;
 /** Pixelebenen (`…/Ebenen/<id>.png`) überleben im Mock-Modus ein Neuladen der Seite (localStorage, Base64). */
 const FILE_KEY = (path: string) => `mw-file:${path}`;
-const persistedFile = (path: string) => /\/Ebenen\/[^/]+\.png$/.test(path);
+const persistedFile = (path: string) => /\/(Ebenen|Bilder)\/[^/]+\.png$/.test(path);
 /** Testmedien des Vite-Dev-Servers (`tests/fixtures/media/` unter `/fixtures/`). */
 const FIXTURES = ['/fixtures/e2e-clip.webm', '/fixtures/e2e-clip2.webm'];
 /** WebKit spielt kein VP9/Opus-WebM: dort liefert `mediaUrl` die gleichnamigen H.264/AAC-MP4-Testmedien. */
@@ -184,6 +187,9 @@ export class MockBackend implements Backend {
   /** Dateien, die `writeFile`, die Bibliothek und der Import im Speicher ablegen (Pfad → Bytes). */
   private files = new Map<string, Uint8Array>();
   private bilder = new Map<string, BildDoc>();
+  private motions = new Map<string, MotionDoc>();
+  /** Alle `runFfmpeg`-Aufrufe (Argumente) – E2E-Tests prüfen darüber das Rendern. */
+  ffmpegCalls: string[][] = [];
   private blobUrls = new Map<string, string>();
 
   setMeasurement(m: MockMeasurement): void {
@@ -268,6 +274,40 @@ export class MockBackend implements Backend {
     if (!sanitizeBildDoc(doc)) throw { code: 'parse', message: 'Das Bilddokument ist nicht gültig' };
     this.bilder.set(dir, doc);
     writeItem(BILD_KEY(dir), JSON.stringify(doc));
+  }
+  async loadMotion(dir: string): Promise<LoadResult<MotionDoc>> {
+    const raw = readItem(MOTION_KEY(dir));
+    if (raw !== null) {
+      try {
+        return { value: JSON.parse(raw) as MotionDoc, restoredFromBackup: false };
+      } catch {
+        /* defekt: wie ohne Dokument */
+      }
+    }
+    return { value: this.motions.get(dir) ?? null, restoredFromBackup: false };
+  }
+  async saveMotion(dir: string, doc: MotionDoc): Promise<void> {
+    if (!sanitizeMotionDoc(doc)) throw { code: 'parse', message: 'Das Motion-Dokument ist nicht gültig' };
+    this.motions.set(dir, doc);
+    writeItem(MOTION_KEY(dir), JSON.stringify(doc));
+  }
+  async saveMotionVersion(dir: string, name: string): Promise<void> {
+    checkVersionName(name);
+    const doc = this.motions.get(dir);
+    if (!doc) throw { code: 'io', message: 'Kein gespeichertes Motion-Dokument' };
+    const map = this.projectVersions.get(dir) ?? new Map<string, StoredVersion>();
+    this.projectVersions.set(dir, map);
+    putVersion(map, name, JSON.stringify(doc));
+  }
+  async restoreMotionVersion(dir: string, name: string): Promise<MotionDoc> {
+    checkVersionName(name);
+    const v = this.projectVersions.get(dir)?.get(name);
+    const doc = v ? sanitizeMotionDoc(JSON.parse(v.json)) : null;
+    if (!doc) throw { code: 'parse', message: v ? 'Diese Version ist beschädigt' : 'Version nicht gefunden' };
+    return doc;
+  }
+  async clearRenderFrames(dir: string): Promise<void> {
+    for (const path of [...this.files.keys()]) if (path.startsWith(`${dir}/Render/frames/`)) this.files.delete(path);
   }
   async saveBildVersion(dir: string, name: string): Promise<void> {
     checkVersionName(name);
@@ -415,7 +455,8 @@ export class MockBackend implements Backend {
       this.files.delete(`/mock/Bibliothek/${rel}`);
     },
   };
-  async runFfmpeg(_args: string[], _durationSec: number, onProgress: (p: number) => void): Promise<void> {
+  async runFfmpeg(args: string[], _durationSec: number, onProgress: (p: number) => void): Promise<void> {
+    this.ffmpegCalls.push([...args]);
     for (const p of EXPORT_STEPS) {
       await new Promise((r) => setTimeout(r, EXPORT_STEP_MS));
       onProgress(p);

@@ -1,6 +1,7 @@
 import { Pencil, Plus } from 'lucide-react';
 import { useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { MOTION_TEMPLATES, checkMotionSize, motionSizeLabel, setupOf, templateLabel as motionTemplateLabel } from '../../domain/motion/doc';
 import { BACKGROUND_LABELS, BILD_TEMPLATES, bildSizeLabel, checkBildSize, templateLabel } from '../../domain/bild/templates';
 import { BILD_BACKGROUNDS, type BildBackground } from '../../domain/bild/types';
 import { APP_LABELS, PROJECT_FORMATS, PROJECT_NAME_MAX, appOf, checkProjectName, formatLabel, type FreeProject, type ProjectApp } from '../../domain/projects';
@@ -52,6 +53,7 @@ function NameField({ id, value, error, onChange }: { id: string; value: string; 
 const APP_HINTS: Record<ProjectApp, string> = {
   schnitt: 'Videos schneiden: Clips, Timeline, Ton, Farbe, Export.',
   bild: 'Bilder gestalten: Ebenen, Pinsel, Text, Formen, Export als PNG oder JPG.',
+  motion: 'Animieren: Komposition mit Text, Formen und Bildern, Keyframes, Rendern als MP4 oder ProRes.',
 };
 const CUSTOM = 'eigene';
 
@@ -65,12 +67,17 @@ const num = (s: string) => (s.trim() === '' ? NaN : Number(s.replace(',', '.')))
 function NewProjectSheet({ initialApp, onClose, onCreated }: { initialApp: ProjectApp; onClose(): void; onCreated(p: FreeProject): void }) {
   const create = useApp((s) => s.createProject);
   const createBild = useApp((s) => s.createBildProject);
+  const createMotion = useApp((s) => s.createMotionProject);
   const [app, setApp] = useState<ProjectApp>(initialApp);
   const [name, setName] = useState('');
   const [formatId, setFormatId] = useState(PROJECT_FORMATS[0].id);
   const [templateId, setTemplateId] = useState(BILD_TEMPLATES[0].id);
   const [custom, setCustom] = useState({ width: '1920', height: '1080', ppi: '72' });
   const [background, setBackground] = useState<BildBackground>('white');
+  const [motionTpl, setMotionTpl] = useState(MOTION_TEMPLATES[0].id);
+  const [motionCustom, setMotionCustom] = useState({ width: '1920', height: '1080', fps: '25', seconds: '5' });
+  const [motionBg, setMotionBg] = useState<'color' | 'transparent'>('color');
+  const [motionColor, setMotionColor] = useState('#000000');
   const [error, setError] = useState<string | null>(null);
   const [sizeError, setSizeError] = useState<string | null>(null);
   const submit = () => {
@@ -82,6 +89,21 @@ function NewProjectSheet({ initialApp, onClose, onCreated }: { initialApp: Proje
     if (app === 'schnitt') {
       const format = (PROJECT_FORMATS.find((f) => f.id === formatId) ?? PROJECT_FORMATS[0]).format;
       const p = create(check.name, format);
+      if (p) onCreated(p);
+      return;
+    }
+    if (app === 'motion') {
+      const t = MOTION_TEMPLATES.find((x) => x.id === motionTpl);
+      const bg = motionBg === 'transparent' ? null : motionColor;
+      const setup = t
+        ? setupOf(t, bg)
+        : { width: num(motionCustom.width), height: num(motionCustom.height), fps: num(motionCustom.fps), durationFrames: Math.round(num(motionCustom.seconds) * num(motionCustom.fps)), background: bg };
+      const ok = t ? ({ ok: true } as const) : checkMotionSize(setup.width, setup.height, setup.fps, num(motionCustom.seconds));
+      if (!ok.ok) {
+        setSizeError(ok.error);
+        return;
+      }
+      const p = createMotion(check.name, setup);
       if (p) onCreated(p);
       return;
     }
@@ -126,7 +148,7 @@ function NewProjectSheet({ initialApp, onClose, onCreated }: { initialApp: Proje
       >
         <fieldset className="proj-apps">
           <legend>Programm</legend>
-          {(['schnitt', 'bild'] as const).map((a) => (
+          {(['schnitt', 'bild', 'motion'] as const).map((a) => (
             <label key={a} className={`proj-app-choice${app === a ? ' is-checked' : ''}`}>
               <input type="radio" name="neu-app" value={a} checked={app === a} aria-labelledby={`neu-app-${a}-name`} aria-describedby={`neu-app-${a}`} onChange={() => setApp(a)} />
               <span id={`neu-app-${a}-name`} className="proj-app-name">
@@ -157,6 +179,57 @@ function NewProjectSheet({ initialApp, onClose, onCreated }: { initialApp: Proje
               </label>
             ))}
           </fieldset>
+        ) : app === 'motion' ? (
+          <>
+            <fieldset className="proj-formats">
+              <legend>Vorlage</legend>
+              {MOTION_TEMPLATES.map((t) => (
+                <label key={t.id} className="proj-format">
+                  <input type="radio" name="neu-komposition" value={t.id} checked={motionTpl === t.id} onChange={() => setMotionTpl(t.id)} />
+                  <span>{motionTemplateLabel(t)}</span>
+                </label>
+              ))}
+              <label className="proj-format">
+                <input type="radio" name="neu-komposition" value={CUSTOM} checked={motionTpl === CUSTOM} onChange={() => setMotionTpl(CUSTOM)} />
+                <span>Eigene Größe</span>
+              </label>
+            </fieldset>
+            {motionTpl === CUSTOM && (
+              <div className="proj-size">
+                {(
+                  [
+                    ['width', 'Breite (px)', 'm-breite'],
+                    ['height', 'Höhe (px)', 'm-hoehe'],
+                    ['fps', 'Bildrate (fps)', 'm-fps'],
+                    ['seconds', 'Länge (s)', 'm-laenge'],
+                  ] as const
+                ).map(([k, label, id]) => (
+                  <div className="field" key={k}>
+                    <label htmlFor={id}>{label}</label>
+                    <input id={id} type="number" min={1} step={k === 'seconds' ? 0.5 : 1} value={motionCustom[k]} aria-invalid={sizeError ? true : undefined} onChange={(e) => { setMotionCustom((c) => ({ ...c, [k]: e.target.value })); if (sizeError) setSizeError(null); }} />
+                  </div>
+                ))}
+              </div>
+            )}
+            {sizeError && (
+              <p className="ws-warn" role="alert">
+                {sizeError}
+              </p>
+            )}
+            <fieldset className="proj-formats proj-bg">
+              <legend>Hintergrund</legend>
+              <label className="proj-format">
+                <input type="radio" name="neu-m-hintergrund" value="color" checked={motionBg === 'color'} onChange={() => setMotionBg('color')} />
+                <span>Farbe</span>
+                <input type="color" aria-label="Hintergrundfarbe" value={motionColor} onChange={(e) => { setMotionColor(e.target.value); setMotionBg('color'); }} />
+              </label>
+              <label className="proj-format">
+                <input type="radio" name="neu-m-hintergrund" value="transparent" checked={motionBg === 'transparent'} onChange={() => setMotionBg('transparent')} />
+                <span className="proj-swatch is-transparent" aria-hidden="true" />
+                <span>Transparent</span>
+              </label>
+            </fieldset>
+          </>
         ) : (
           <>
             <fieldset className="proj-formats">
@@ -274,6 +347,7 @@ const FILTERS: { id: AppFilter; label: string }[] = [
   { id: 'alle', label: 'Alle' },
   { id: 'schnitt', label: 'Schnitt' },
   { id: 'bild', label: 'Bild' },
+  { id: 'motion', label: 'Motion' },
 ];
 
 function EntryRow({ e, now, statusOf, onOpen, onRename }: { e: ProjectEntry; now: number; statusOf: StatusOf; onOpen(): void; onRename?(): void }) {
@@ -285,7 +359,7 @@ function EntryRow({ e, now, statusOf, onOpen, onRename }: { e: ProjectEntry; now
           <span className="proj-main">
             <span className="proj-name">{p.name}</span>
             <span className="proj-meta">
-              {p.app === 'bild' ? bildSizeLabel(p.bild) : formatLabel(p.format)} · {openedText(p.openedAt, now)}
+              {p.app === 'bild' ? bildSizeLabel(p.bild) : p.app === 'motion' ? motionSizeLabel(p.motion) : formatLabel(p.format)} · {openedText(p.openedAt, now)}
             </span>
           </span>
           <span className="proj-side">
@@ -386,7 +460,7 @@ export function Projekte() {
             </div>
             {entries.length === 0 ? (
               <div className="proj-empty proj-empty-filter">
-                <p className="muted">{filter === 'bild' ? 'Noch kein Bild-Projekt. Leg eins an – etwa ein YouTube-Thumbnail oder ein Plakat.' : 'Noch kein Schnitt-Projekt.'}</p>
+                <p className="muted">{filter === 'bild' ? 'Noch kein Bild-Projekt. Leg eins an – etwa ein YouTube-Thumbnail oder ein Plakat.' : filter === 'motion' ? 'Noch kein Motion-Projekt. Leg eins an – etwa eine Bauchbinde oder ein Intro.' : 'Noch kein Schnitt-Projekt.'}</p>
                 {newButton}
               </div>
             ) : (
@@ -408,7 +482,7 @@ export function Projekte() {
       </div>
       {creating && (
         <NewProjectSheet
-          initialApp={filter === 'bild' ? 'bild' : 'schnitt'}
+          initialApp={filter === 'bild' || filter === 'motion' ? filter : 'schnitt'}
           onClose={() => setCreating(false)}
           onCreated={(p) => {
             setCreating(false);

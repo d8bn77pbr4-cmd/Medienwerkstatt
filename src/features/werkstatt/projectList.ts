@@ -50,9 +50,9 @@ export function openedText(ts: number, now: number): string {
 /** Programm eines Eintrags: freie Projekte nach `app`, Aufträge sind Schnitt. */
 export const entryApp = (e: ProjectEntry): ProjectApp => (e.kind === 'free' ? appOf(e.project) : 'schnitt');
 
-/** Filter der Projektübersicht (`?app=schnitt|bild`, sonst alle). */
+/** Filter der Projektübersicht (`?app=schnitt|bild|motion`, sonst alle). */
 export type AppFilter = 'alle' | ProjectApp;
-export const appFilterOf = (raw: string | null): AppFilter => (raw === 'schnitt' || raw === 'bild' ? raw : 'alle');
+export const appFilterOf = (raw: string | null): AppFilter => (raw === 'schnitt' || raw === 'bild' || raw === 'motion' ? raw : 'alle');
 export const filterEntries = (entries: ProjectEntry[], f: AppFilter): ProjectEntry[] => (f === 'alle' ? entries : entries.filter((e) => entryApp(e) === f));
 
 /** Zuletzt geöffnetes Projekt eines Programms (App-Leiste) oder `null`. */

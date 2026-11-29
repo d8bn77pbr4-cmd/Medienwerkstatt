@@ -21,6 +21,10 @@ const PROJECT_FILE: &str = "projekt.mwp";
 /// Dokument eines Bild-Projekts (Ebenen, Größe, Hintergrund); Pixelebenen liegen als `Ebenen/<id>.png` daneben.
 const BILD_FILE: &str = "bild.json";
 const BILD_LAYER_DIR: &str = "Ebenen";
+/// Dokument eines Motion-Projekts (Komposition, Ebenen, Keyframes); Bilder liegen unter `Bilder/`, Render unter `Render/`.
+const MOTION_FILE: &str = "motion.json";
+/// Zwischenbilder des Renderns (PNG je Bild); werden nach dem Kodieren gelöscht.
+const RENDER_FRAMES_DIR: &str = "Render/frames";
 /// Größte Seitenlänge eines Bild-Dokuments in Pixeln (wie `BILD_MAX_SIDE` in TypeScript).
 const BILD_MAX_SIDE: u64 = 8000;
 /// Größte Bilddatei, die `read_image_file` liefert.
@@ -413,6 +417,96 @@ pub async fn restore_bild_version(app: AppHandle, dir: String, name: String) -> 
             return Err(CmdError::new("parse", "Diese Version ist beschädigt"));
         }
         Ok(v)
+    })
+    .await
+}
+
+// ---------- Motion-Projekte ----------
+
+/// Form eines Motion-Dokuments: Version 1, Größe 1–8000, ganze Bildrate und Länge, Ebenen mit einfacher ID (Teil
+/// eines Dateinamens) und bekannter Art. Die Feinprüfung macht die Oberfläche beim Laden.
+fn valid_motion_value(v: &Value) -> bool {
+    let int = |k: &str, max: u64| {
+        v.get(k)
+            .and_then(Value::as_u64)
+            .is_some_and(|n| (1..=max).contains(&n))
+    };
+    v.get("version") == Some(&json!(1))
+        && int("width", BILD_MAX_SIDE)
+        && int("height", BILD_MAX_SIDE)
+        && int("fps", 120)
+        && int("durationFrames", 72_000)
+        && v.get("layers").and_then(Value::as_array).is_some_and(|ls| {
+            ls.iter().all(|l| {
+                l.get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id.len() <= 64 && paths::validate_id(id).is_ok())
+                    && l.get("kind")
+                        .and_then(Value::as_str)
+                        .is_some_and(|k| matches!(k, "text" | "shape" | "image" | "solid"))
+            })
+        })
+}
+
+fn valid_motion_shape(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(bytes).is_ok_and(|v| valid_motion_value(&v))
+}
+
+#[tauri::command]
+pub async fn load_motion(app: AppHandle, dir: String) -> CmdResult<Loaded> {
+    let path = project_dir_checked(&app, &dir)?.join(MOTION_FILE);
+    blocking(move || load_json(&path, valid_motion_shape)).await
+}
+
+/// Sichert `motion.json` atomar (mit Sicherungskopien); ein ungültiges Dokument wird abgelehnt.
+#[tauri::command]
+pub async fn save_motion(app: AppHandle, dir: String, doc: Value) -> CmdResult<()> {
+    if !valid_motion_value(&doc) {
+        return Err(CmdError::new(
+            "parse",
+            "Das Motion-Dokument ist nicht gültig",
+        ));
+    }
+    let path = project_dir_checked(&app, &dir)?.join(MOTION_FILE);
+    blocking(move || save_json(&path, &doc)).await
+}
+
+/// Kopiert das gespeicherte `motion.json` nach `Auto-Save/<name>` (Bilder bleiben im Projektordner).
+#[tauri::command]
+pub async fn save_motion_version(app: AppHandle, dir: String, name: String) -> CmdResult<()> {
+    let doc = project_dir_checked(&app, &dir)?.join(MOTION_FILE);
+    let target = project_versions_dir(&app, &dir)?;
+    blocking(move || {
+        if !valid_motion_shape(&fs::read(&doc)?) {
+            return Err(CmdError::new("parse", "Motion-Dokument ist nicht gültig"));
+        }
+        versions::save_version(&doc, &target, &name, versions::KEEP_VERSIONS)
+    })
+    .await
+}
+
+/// Liest eine Motion-Version; geschrieben wird nichts.
+#[tauri::command]
+pub async fn restore_motion_version(app: AppHandle, dir: String, name: String) -> CmdResult<Value> {
+    let target = project_versions_dir(&app, &dir)?;
+    blocking(move || {
+        let bytes = versions::read_version(&target, &name)?;
+        if !valid_motion_shape(&bytes) {
+            return Err(CmdError::new("parse", "Diese Version ist beschädigt"));
+        }
+        serde_json::from_slice::<Value>(&bytes).map_err(|e| CmdError::new("parse", e.to_string()))
+    })
+    .await
+}
+
+/// Löscht die Zwischenbilder `Render/frames/` eines Projekts (vor dem Rendern und nach dem Kodieren). Fehlt der Ordner: nichts.
+#[tauri::command]
+pub async fn clear_render_frames(app: AppHandle, dir: String) -> CmdResult<()> {
+    let frames = project_dir_checked(&app, &dir)?.join(RENDER_FRAMES_DIR);
+    blocking(move || match fs::remove_dir_all(&frames) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
     })
     .await
 }
@@ -1034,6 +1128,29 @@ mod tests {
                  "mask": {"enabled": true, "ox": 0, "oy": 0, "w": 1280, "h": 720}}
             ]
         })
+    }
+
+    #[test]
+    fn motion_shape_is_checked() {
+        let ok = json!({"version":1,"width":1920,"height":1080,"fps":25,"durationFrames":125,"background":null,
+            "layers":[{"id":"a-1","kind":"text"},{"id":"b","kind":"solid"}]});
+        assert!(valid_motion_value(&ok));
+        assert!(valid_motion_shape(ok.to_string().as_bytes()));
+        for (key, val) in [
+            ("version", json!(2)),
+            ("width", json!(0)),
+            ("height", json!(9000)),
+            ("fps", json!(0)),
+            ("durationFrames", json!(1.5)),
+            ("layers", json!([{"id":"../x","kind":"text"}])),
+            ("layers", json!([{"id":"a","kind":"video"}])),
+            ("layers", json!({})),
+        ] {
+            let mut v = ok.clone();
+            v[key] = val;
+            assert!(!valid_motion_value(&v), "{key}");
+        }
+        assert!(!valid_bild_value(&ok));
     }
 
     #[test]

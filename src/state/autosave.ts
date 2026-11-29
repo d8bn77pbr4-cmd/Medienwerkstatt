@@ -1,6 +1,7 @@
 import { DEFAULT_AUTOSAVE_MINUTES } from '../backend/types';
 import { useApp } from './appStore';
 import { useBild } from './bildStore';
+import { useMotion } from './motionStore';
 import { useProject } from './projectStore';
 
 const MINUTE_MS = 60_000;
@@ -39,6 +40,8 @@ export function attachAutosave(opts: AutosaveOptions = {}): () => void {
       // Bild-Projekte: Dokument samt Ebenen-PNGs als eine Version.
       const bild = useBild.getState();
       if (bild.dir && bild.rev !== bild.versionedRev) await bild.saveVersion(versionName(now()));
+      const motion = useMotion.getState();
+      if (motion.dir && motion.rev !== motion.versionedRev) await motion.saveVersion(versionName(now()));
       const app = useApp.getState();
       if (app.state && app.rev !== app.versionedRev) await app.saveVersion(versionName(now()));
     } finally {
@@ -78,9 +81,15 @@ export function saveNow(scope: 'project' | 'app', now: () => Date = () => new Da
   if (saveNowRun) return saveNowRun;
   const run = (async () => {
     if (scope === 'project') {
-      // Offen ist entweder ein Bild (Bildprogramm) oder ein Schnitt-Projekt.
+      // Offen ist entweder ein Bild, ein Motion-Projekt oder ein Schnitt-Projekt.
       const bild = useBild.getState();
-      const doc = bild.status === 'ready' ? bild.saveVersion(versionName(now())) : useProject.getState().saveVersion(versionName(now()));
+      const motion = useMotion.getState();
+      const doc =
+        bild.status === 'ready'
+          ? bild.saveVersion(versionName(now()))
+          : motion.status === 'ready'
+            ? motion.saveVersion(versionName(now()))
+            : useProject.getState().saveVersion(versionName(now()));
       await Promise.all([doc, useApp.getState().flush()]);
     } else {
       await useApp.getState().saveVersion(versionName(now()));
@@ -94,7 +103,7 @@ export function saveNow(scope: 'project' | 'app', now: () => Date = () => new Da
 
 /** Werkstatt mit offenem Projekt? Dann gilt ⌘S dem Projekt, sonst dem App-Zustand. */
 function scopeForPath(pathname: string): 'project' | 'app' {
-  return pathname === '/' && (useProject.getState().status === 'ready' || useBild.getState().status === 'ready') ? 'project' : 'app';
+  return pathname === '/' && (useProject.getState().status === 'ready' || useBild.getState().status === 'ready' || useMotion.getState().status === 'ready') ? 'project' : 'app';
 }
 
 /** ⌘S überall abfangen (auch in Textfeldern und Blättern; die Browser-Vorgabe „Seite sichern“ entfällt). Gibt den Aufräumer zurück. */

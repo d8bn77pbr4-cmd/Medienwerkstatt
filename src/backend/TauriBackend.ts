@@ -5,6 +5,8 @@ import { isValidState } from './schema';
 import type { AppState, LibraryBackend, LibraryFile, LibraryKind, LoadResult, Measurements, MediaItem, Project, Segment, UrlCheck, VersionInfo } from './types';
 import { uuid } from '../domain/uuid';
 import type { BildDoc } from '../domain/bild/types';
+import { sanitizeMotionDoc } from '../domain/motion/doc';
+import type { MotionDoc } from '../domain/motion/types';
 import { parseBildVersion, type BildVersion } from '../domain/bild/version';
 
 /** Fehler eines Tauri-Befehls: `code` ist einer von tool_missing, tool_failed, io, parse, invalid_key, rate_limited, offline, invalid_path. */
@@ -97,6 +99,23 @@ export class TauriBackend implements Backend {
     const v = parseBildVersion(await call<unknown>('restore_bild_version', { dir, name }));
     if (!v) throw new CommandError('parse', 'Diese Version ist beschädigt');
     return v;
+  }
+  loadMotion(dir: string): Promise<LoadResult<MotionDoc>> {
+    return call('load_motion', { dir });
+  }
+  saveMotion(dir: string, doc: MotionDoc): Promise<void> {
+    return call('save_motion', { dir, doc });
+  }
+  saveMotionVersion(dir: string, name: string): Promise<void> {
+    return call('save_motion_version', { dir, name });
+  }
+  async restoreMotionVersion(dir: string, name: string): Promise<MotionDoc> {
+    const doc = sanitizeMotionDoc(await call<unknown>('restore_motion_version', { dir, name }));
+    if (!doc) throw new CommandError('parse', 'Diese Version ist beschädigt');
+    return doc;
+  }
+  clearRenderFrames(dir: string): Promise<void> {
+    return call('clear_render_frames', { dir });
   }
   async readImageFile(path: string): Promise<Uint8Array | null> {
     const buf = await call<ArrayBuffer | number[]>('read_image_file', { path });

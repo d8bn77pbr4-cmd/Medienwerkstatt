@@ -126,15 +126,37 @@ fn is_network_arg(arg: &str) -> bool {
     })
 }
 
-const FORBIDDEN_FORMATS: [&str; 7] = [
+const FORBIDDEN_FORMATS: [&str; 6] = [
     "tee",
     "segment",
     "stream_segment",
     "ssegment",
     "hls",
     "dash",
-    "image2",
 ];
+
+/// Eingabemuster einer Bildfolge (`-f image2 -i <Muster>`, Motion-Render): absoluter Pfad unter einer Wurzel, Dateiname
+/// `…%0Nd….png` mit genau einem Zähler (N = 1–9) und sonst ohne `%`. `image2` als Ausgabeformat bleibt verboten.
+fn valid_image_pattern(roots: &[PathBuf], pattern: &str) -> bool {
+    let p = Path::new(pattern);
+    let Some(name) = p.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let lower = name.to_ascii_lowercase();
+    let Some(stem) = lower.strip_suffix(".png") else {
+        return false;
+    };
+    let mut parts = stem.split('%');
+    parts.next();
+    let counters: Vec<&str> = parts.collect();
+    let counter_ok = counters.len() == 1 && {
+        let c = counters[0].as_bytes();
+        c.len() >= 3 && c[0] == b'0' && (b'1'..=b'9').contains(&c[1]) && c[2] == b'd'
+    };
+    counter_ok
+        && !pattern[..pattern.len() - name.len()].contains('%')
+        && roots.iter().any(|r| is_within(r, p))
+}
 /// Gemeinsame Positivliste (`ffmpeg-options.json`): Rust prüft damit die Argumente, die
 /// TypeScript-Tests prüfen den Export-Aufbau gegen dieselbe Datei.
 #[derive(serde::Deserialize)]
@@ -353,6 +375,7 @@ pub fn validate_ffmpeg_args(roots: &[PathBuf], args: &[String]) -> CmdResult<()>
     }
     let mut outputs = 0;
     let mut lavfi = false;
+    let mut image_in = false;
     let mut i = 0;
     while i < args.len() {
         let a = &args[i];
@@ -372,12 +395,20 @@ pub fn validate_ffmpeg_args(roots: &[PathBuf], args: &[String]) -> CmdResult<()>
             let value = args.get(i + 1);
             if base == "f" {
                 if let Some(v) = value {
+                    image_in = v.eq_ignore_ascii_case("image2");
                     if FORBIDDEN_FORMATS.contains(&v.to_ascii_lowercase().as_str()) {
                         return Err(args_error(format!("Format nicht erlaubt: {v}")));
                     }
                     lavfi = v.eq_ignore_ascii_case("lavfi");
                 }
             } else if base == "i" {
+                if image_in && !value.is_some_and(|v| valid_image_pattern(roots, v)) {
+                    return Err(args_error(format!(
+                        "Bildfolge nur als Muster unter den Arbeitsordnern: {}",
+                        value.map(String::as_str).unwrap_or_default()
+                    )));
+                }
+                image_in = false;
                 // Eine `-f lavfi`-Eingabe ist ein Filtergraph (z. B. `color=…`, `anullsrc=…`).
                 if lavfi {
                     check_graph(roots, value.map(String::as_str).unwrap_or_default())?;
@@ -388,6 +419,9 @@ pub fn validate_ffmpeg_args(roots: &[PathBuf], args: &[String]) -> CmdResult<()>
             }
             i += 2;
         } else {
+            if image_in {
+                return Err(args_error("image2 nur als Eingabeformat".to_string()));
+            }
             if !roots.iter().any(|r| is_within(r, Path::new(a))) {
                 return Err(CmdError::invalid_path(format!(
                     "Ausgabe außerhalb der Arbeitsordner: {a}"
@@ -396,6 +430,9 @@ pub fn validate_ffmpeg_args(roots: &[PathBuf], args: &[String]) -> CmdResult<()>
             outputs += 1;
             i += 1;
         }
+    }
+    if image_in {
+        return Err(args_error("image2 nur als Eingabeformat".to_string()));
     }
     if outputs == 0 {
         return Err(CmdError::invalid_path("Keine Ausgabedatei angegeben"));
@@ -580,12 +617,87 @@ mod tests {
             "ssegment",
             "hls",
             "dash",
-            "image2",
             "SEGMENT",
         ] {
             assert_eq!(code(&["-i", "a", "-f", f, OUT]), "invalid_args", "{f}");
         }
         assert!(validate_ffmpeg_args(&roots(), &args(&["-i", "a", "-f", "mp4", OUT])).is_ok());
+        // image2 ist nur als Eingabe erlaubt (Motion-Render), nie als Ausgabeformat.
+        assert_eq!(code(&["-i", "a", "-f", "image2", OUT]), "invalid_args");
+        assert_eq!(code(&["-f", "image2"]), "invalid_args");
+    }
+
+    const FRAMES: &str = "/Users/x/Movies/Medienwerkstatt/A01_X/Render/frames/f%06d.png";
+
+    #[test]
+    fn ffmpeg_args_allow_image_sequence_renders() {
+        let h264 = args(&[
+            "-y",
+            "-framerate",
+            "25",
+            "-f",
+            "image2",
+            "-i",
+            FRAMES,
+            "-frames:v",
+            "125",
+            "-vf",
+            "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-crf",
+            "18",
+            "-movflags",
+            "+faststart",
+            OUT,
+        ]);
+        assert!(validate_ffmpeg_args(&roots(), &h264).is_ok());
+        let mov = "/Users/x/Movies/Medienwerkstatt/A01_X/Render/out.mov";
+        let prores = args(&[
+            "-y",
+            "-framerate",
+            "30",
+            "-f",
+            "image2",
+            "-i",
+            FRAMES,
+            "-c:v",
+            "prores_ks",
+            "-profile:v",
+            "4444",
+            "-pix_fmt",
+            "yuva444p10le",
+            mov,
+        ]);
+        assert!(validate_ffmpeg_args(&roots(), &prores).is_ok());
+    }
+
+    #[test]
+    fn ffmpeg_args_restrict_image_sequence_inputs() {
+        for bad in [
+            "/etc/frames/f%06d.png",
+            "/Users/x/Movies/Medienwerkstatt/../x/f%06d.png",
+            "relativ/f%06d.png",
+            "/Users/x/Movies/Medienwerkstatt/A01_X/f.png",
+            "/Users/x/Movies/Medienwerkstatt/A01_X/f%d.png",
+            "/Users/x/Movies/Medienwerkstatt/A01_X/f%06d%06d.png",
+            "/Users/x/Movies/Medienwerkstatt/A01_X/f%06d.jpg",
+            "/Users/x/Movies/Medienwerkstatt/A%01_X/f%06d.png",
+            "/Users/x/Movies/Medienwerkstatt/A01_X/%s%06d.png",
+        ] {
+            assert_eq!(
+                code(&["-f", "image2", "-i", bad, OUT]),
+                "invalid_args",
+                "{bad}"
+            );
+        }
+        // Ohne `-f image2` bleibt jede andere Eingabe wie bisher; Netzwerk bleibt verboten.
+        assert_eq!(
+            code(&["-f", "image2", "-i", "http://x/f%06d.png", OUT]),
+            "invalid_args"
+        );
     }
 
     #[test]

@@ -1,15 +1,17 @@
 import { freeProjectFolder } from './assignments/naming';
 import { bildSetupOf } from './bild/templates';
 import type { BildSetup } from './bild/types';
+import { motionSetupOf } from './motion/doc';
+import type { MotionSetup } from './motion/types';
 import { uuid } from './uuid';
 
 /** Bildformat eines freien Projekts (= Format der ersten Sequenz). */
 export type ProjectFormat = { width: number; height: number; fps: number };
 
-/** Programme der Werkstatt (App-Leiste). Motion und Ton kommen später („Bald“). */
+/** Programme der Werkstatt (App-Leiste). Ton kommt später („Bald“). */
 export type AppId = 'schnitt' | 'bild' | 'motion' | 'ton';
 /** Programme, in denen sich heute Projekte anlegen lassen. */
-export type ProjectApp = 'schnitt' | 'bild';
+export type ProjectApp = 'schnitt' | 'bild' | 'motion';
 
 export const APP_LABELS: Record<AppId, string> = { schnitt: 'Schnitt', bild: 'Bild', motion: 'Motion', ton: 'Ton' };
 
@@ -30,11 +32,15 @@ type FreeProjectBase = {
 export type SchnittProject = FreeProjectBase & { app?: 'schnitt'; format: ProjectFormat };
 /** Eigenes Bild-Projekt (Phase 2, Teil D): Größe, Auflösung und Hintergrund beim Anlegen; das Dokument liegt in `bild.json`. */
 export type BildProject = FreeProjectBase & { app: 'bild'; bild: BildSetup };
-export type FreeProject = SchnittProject | BildProject;
+/** Eigenes Motion-Projekt (Phase 2, Teil H): Komposition beim Anlegen; das Dokument liegt in `motion.json`. */
+export type MotionProject = FreeProjectBase & { app: 'motion'; motion: MotionSetup };
+export type FreeProject = SchnittProject | BildProject | MotionProject;
 
 /** Programm eines freien Projekts (ohne Angabe: Schnitt). Auftragsprojekte sind immer Schnitt. */
-export const appOf = (p: FreeProject): ProjectApp => (p.app === 'bild' ? 'bild' : 'schnitt');
+export const appOf = (p: FreeProject): ProjectApp => (p.app === 'bild' ? 'bild' : p.app === 'motion' ? 'motion' : 'schnitt');
 export const isBildProject = (p: FreeProject): p is BildProject => p.app === 'bild';
+export const isSchnittProject = (p: FreeProject): p is SchnittProject => p.app !== 'bild' && p.app !== 'motion';
+export const isMotionProject = (p: FreeProject): p is MotionProject => p.app === 'motion';
 
 /** Zuletzt geöffnetes Projekt (Start der Werkstatt). */
 export type OpenedRef = { kind: 'free' | 'assignment'; id: string };
@@ -76,6 +82,11 @@ export function newBildProject(name: string, setup: BildSetup, now: number, id =
   return { ...base, folder: freeProjectFolder(base) };
 }
 
+export function newMotionProject(name: string, setup: MotionSetup, now: number, id = `p-${uuid()}`): MotionProject {
+  const base = { id, name, createdAt: now, openedAt: now, app: 'motion' as const, motion: { ...setup } };
+  return { ...base, folder: freeProjectFolder(base) };
+}
+
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0;
 
 /**
@@ -87,7 +98,7 @@ export function freeProjectsOf(raw: unknown): FreeProject[] {
   if (!Array.isArray(raw)) return [];
   const out: FreeProject[] = [];
   for (const item of raw as unknown[]) {
-    const x = item as (Omit<Partial<SchnittProject>, 'app'> & { app?: unknown; bild?: unknown }) | null;
+    const x = item as (Omit<Partial<SchnittProject>, 'app'> & { app?: unknown; bild?: unknown; motion?: unknown }) | null;
     if (!x || typeof x.id !== 'string' || x.id === '' || typeof x.name !== 'string') continue;
     const createdAt = typeof x.createdAt === 'number' ? x.createdAt : 0;
     const times = { id: x.id, name: x.name, createdAt, openedAt: typeof x.openedAt === 'number' ? x.openedAt : createdAt };
@@ -95,6 +106,12 @@ export function freeProjectsOf(raw: unknown): FreeProject[] {
       const bild = bildSetupOf(x.bild);
       if (!bild) continue;
       out.push({ ...(x as object), ...times, app: 'bild', bild } as BildProject);
+      continue;
+    }
+    if (x.app === 'motion') {
+      const motion = motionSetupOf(x.motion);
+      if (!motion) continue;
+      out.push({ ...(x as object), ...times, app: 'motion', motion } as MotionProject);
       continue;
     }
     if (x.app !== undefined && x.app !== 'schnitt') continue;
