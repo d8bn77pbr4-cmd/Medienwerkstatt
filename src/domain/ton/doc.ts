@@ -66,10 +66,10 @@ export function pushStep(d: TonDoc, step: TonStep): TonDoc {
   return { ...d, history, current: step.path, selection: undefined };
 }
 export function undoStep(d: TonDoc): TonDoc {
-  return canUndo(d) ? { ...d, current: d.history[indexOfCurrent(d) - 1].path } : d;
+  return canUndo(d) ? { ...d, current: d.history[indexOfCurrent(d) - 1].path, selection: undefined } : d;
 }
 export function redoStep(d: TonDoc): TonDoc {
-  return canRedo(d) ? { ...d, current: d.history[indexOfCurrent(d) + 1].path } : d;
+  return canRedo(d) ? { ...d, current: d.history[indexOfCurrent(d) + 1].path, selection: undefined } : d;
 }
 /** Bezeichnung des Schritts, den „Rückgängig“ zurücknehmen würde (für den Menütext). */
 export const undoLabel = (d: TonDoc): string | null => (canUndo(d) ? d.history[indexOfCurrent(d)].label : null);
