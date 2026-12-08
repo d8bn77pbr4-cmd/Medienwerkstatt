@@ -84,6 +84,24 @@ button:disabled { opacity: 0.45; cursor: default; }
 .tile.joker { font-size: 0.9rem; color: #6a3f8e; }
 .tile.selected { transform: translateY(-8px); box-shadow: 0 9px 0 #cbbd9f, 0 14px 16px rgba(0,0,0,0.45); }
 
+/* Dragged tile follows the pointer; it must never block hit-testing */
+.tile.ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  z-index: 100;
+  transform: translate(0, 0) rotate(-3deg) scale(1.08);
+  box-shadow: 0 12px 0 #cbbd9f, 0 18px 22px rgba(0,0,0,0.5);
+}
+
+/* Drop feedback on the table */
+.set.tap-target { outline: 2px dashed rgba(245, 239, 230, 0.45); outline-offset: 3px; }
+.drop-hover { outline: 2px solid #f5efe6; outline-offset: 4px; }
+.set.invalid { background: rgba(160, 40, 30, 0.35); }
+.set { touch-action: manipulation; }
+.rack-tiles .tile { touch-action: none; cursor: grab; }
+
 /* Personal rack: slanted wooden holder */
 .rack {
   margin-top: 1rem;

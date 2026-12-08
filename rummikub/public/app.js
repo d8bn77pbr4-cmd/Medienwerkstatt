@@ -1,23 +1,27 @@
-// Local single-player table (v1). Multiplayer comes later with Supabase.
-// Game logic is compiled from src/game/*.ts into ./js.
+// Local single-player table (v2): drag and drop from the rack onto the table.
+// Multiplayer comes later with Supabase. Logic compiled from src/game/*.ts into ./js.
 import { createTiles, deal, isJoker } from './js/tiles.js';
-import { DEFAULT_RULES, firstMeldValid, boardValid } from './js/rules.js';
+import { DEFAULT_RULES, firstMeldValid, boardValid, isSetValid } from './js/rules.js';
 
 const rules = { ...DEFAULT_RULES };
 const app = document.getElementById('app');
+const DRAG_THRESHOLD = 6; // px before a press becomes a drag
 
 let state;
+let drag = null; // { tile, ghost, startX, startY, pointerId, moved }
+
+// ---------- state ----------
 
 function newGame() {
   const { racks, bag } = deal(createTiles(rules.jokerCount), 2, rules.startTiles);
   state = {
     rack: racks[0],
     bag,
-    table: [],          // array of arrays of tiles
-    selected: new Set(), // tile ids selected in the rack
+    table: [],            // array of sets; a set is an array of tiles (may be invalid mid-turn)
+    selected: null,       // tile id selected by tap (keyboard and touch fallback)
+    turnNewIds: new Set(), // ids of tiles placed from the rack this turn
+    turnStart: null,
     firstMeldDone: false,
-    turnStart: null,     // snapshot to undo the turn
-    placedThisTurn: [],  // sets created from the rack this turn
     message: '',
     error: '',
   };
@@ -27,56 +31,49 @@ function newGame() {
 
 function snapshot() {
   state.turnStart = {
-    rack: [...state.rack],
-    table: state.table.map((s) => [...s]),
-    bag: [...state.bag],
+    rack: state.rack.map((t) => ({ ...t })),
+    table: state.table.map((s) => s.map((t) => ({ ...t }))),
+    bag: state.bag.map((t) => ({ ...t })),
     firstMeldDone: state.firstMeldDone,
   };
-  state.placedThisTurn = [];
+  state.turnNewIds = new Set();
+  state.selected = null;
 }
 
 function undoTurn() {
   const s = state.turnStart;
-  state.rack = [...s.rack];
-  state.table = s.table.map((x) => [...x]);
-  state.bag = [...s.bag];
+  state.rack = s.rack.map((t) => ({ ...t }));
+  state.table = s.table.map((set) => set.map((t) => ({ ...t })));
+  state.bag = s.bag.map((t) => ({ ...t }));
   state.firstMeldDone = s.firstMeldDone;
-  state.placedThisTurn = [];
-  state.selected.clear();
+  state.turnNewIds = new Set();
+  state.selected = null;
   state.error = '';
   state.message = 'Zug zurückgesetzt.';
   render();
 }
 
-function tileLabel(t) {
-  return isJoker(t) ? 'J' : t.value;
-}
+// ---------- actions ----------
 
-function tileEl(t, extra = '') {
-  const el = document.createElement('div');
-  el.className = `tile ${isJoker(t) ? 'joker' : t.color} ${extra}`;
-  el.textContent = tileLabel(t);
-  el.setAttribute('aria-label', isJoker(t) ? 'Joker' : `${t.color} ${t.value}`);
-  return el;
-}
+/** Places a rack tile into a table set (index) or into a new set (index === 'new'). */
+function placeTile(tileId, target) {
+  const tile = state.rack.find((t) => t.id === tileId);
+  if (!tile) return;
 
-function toggleSelect(id) {
-  if (state.selected.has(id)) state.selected.delete(id);
-  else state.selected.add(id);
-  state.error = '';
-  render();
-}
-
-function layDown() {
-  const chosen = state.rack.filter((t) => state.selected.has(t.id));
-  if (chosen.length < 3) {
-    state.error = 'Wähle mindestens drei Steine aus, um ein Set zu legen.';
-    return render();
+  if (target === 'new') {
+    state.table.push([tile]);
+  } else {
+    const set = state.table[target];
+    const candidate = [...set, tile];
+    if (candidate.length > 13) {
+      state.error = 'Eine Kombination darf höchstens 13 Steine haben.';
+      return render();
+    }
+    set.push(tile);
   }
-  state.rack = state.rack.filter((t) => !state.selected.has(t.id));
-  state.table.push(chosen);
-  state.placedThisTurn.push(chosen);
-  state.selected.clear();
+  state.rack = state.rack.filter((t) => t.id !== tileId);
+  state.turnNewIds.add(tileId);
+  state.selected = null;
   state.error = '';
   render();
 }
@@ -86,7 +83,6 @@ function drawTile() {
     state.error = 'Der Sack ist leer.';
     return render();
   }
-  if (state.rack.length === 0) return;
   const [tile, ...rest] = state.bag;
   state.bag = rest;
   state.rack.push(tile);
@@ -94,19 +90,21 @@ function drawTile() {
 }
 
 function finishTurn() {
-  // Board must be valid at all times when the turn ends.
+  // Every set on the table must be a valid group or run.
   if (!boardValid(state.table, rules.allowWrap)) {
-    state.error = 'Auf dem Tisch liegt ein ungültiges Set. Setze den Zug zurück oder korrigiere ihn.';
+    state.error = 'Auf dem Tisch liegt eine ungültige Kombination. Korrigiere sie oder setze den Zug zurück.';
     return render();
   }
-  // Something from the rack must have been played, unless a tile was drawn.
-  if (state.placedThisTurn.length === 0) {
-    state.error = 'Lege mindestens ein Set aus deiner Bank oder ziehe einen Stein.';
+  if (state.turnNewIds.size === 0) {
+    state.error = 'Lege mindestens einen Stein aus deiner Bank oder ziehe einen Stein.';
     return render();
   }
   if (!state.firstMeldDone) {
-    if (!firstMeldValid(state.placedThisTurn, rules)) {
-      state.error = `Die erste Auslage braucht mindestens ${rules.firstMeldMin} Punkte aus eigenen Steinen.`;
+    // First meld: only sets made entirely of tiles from this turn count.
+    const newSets = state.table.filter((set) => set.every((t) => state.turnNewIds.has(t.id)));
+    const mixed = state.table.some((set) => set.some((t) => state.turnNewIds.has(t.id)) && !set.every((t) => state.turnNewIds.has(t.id)));
+    if (mixed || !firstMeldValid(newSets, rules)) {
+      state.error = `Die erste Auslage braucht mindestens ${rules.firstMeldMin} Punkte aus eigenen Steinen, in neuen Kombinationen.`;
       return render();
     }
     state.firstMeldDone = true;
@@ -115,45 +113,139 @@ function finishTurn() {
 }
 
 function endTurn(message) {
-  state.selected.clear();
   state.error = '';
-  state.message = message;
+  state.message = state.rack.length === 0 ? 'Du hast alle Steine abgelegt. Runde gewonnen!' : message;
   snapshot();
-  if (state.rack.length === 0) {
-    state.message = 'Du hast alle Steine abgelegt. Runde gewonnen!';
-  }
   render();
+}
+
+// ---------- drag and drop ----------
+
+function onRackPointerDown(e, tile) {
+  if (e.button !== undefined && e.button !== 0) return;
+  drag = { tile, startX: e.clientX, startY: e.clientY, pointerId: e.pointerId, moved: false, ghost: null };
+  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', cancelDrag);
+}
+
+function onPointerMove(e) {
+  if (!drag || e.pointerId !== drag.pointerId) return;
+  const dx = e.clientX - drag.startX;
+  const dy = e.clientY - drag.startY;
+  if (!drag.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+  if (!drag.moved) {
+    drag.moved = true;
+    drag.ghost = tileEl(drag.tile, 'ghost');
+    document.body.appendChild(drag.ghost);
+  }
+  drag.ghost.style.transform = `translate(${e.clientX - 22}px, ${e.clientY - 29}px)`;
+  highlightTarget(e.clientX, e.clientY);
+}
+
+function onPointerUp(e) {
+  if (!drag || e.pointerId !== drag.pointerId) return;
+  const { tile, moved } = drag;
+  const target = moved ? dropTargetAt(e.clientX, e.clientY) : null;
+  cleanupDrag();
+
+  if (!moved) {
+    // A tap selects the tile. Tapping a table set then places it there.
+    state.selected = state.selected === tile.id ? null : tile.id;
+    state.error = '';
+    return render();
+  }
+  if (target !== null) {
+    placeTile(tile.id, target);
+  } else {
+    render();
+  }
+}
+
+function cancelDrag() {
+  cleanupDrag();
+  render();
+}
+
+function cleanupDrag() {
+  window.removeEventListener('pointermove', onPointerMove);
+  window.removeEventListener('pointerup', onPointerUp);
+  window.removeEventListener('pointercancel', cancelDrag);
+  if (drag && drag.ghost) drag.ghost.remove();
+  clearHighlight();
+  drag = null;
+}
+
+/** Returns the target of a drop: a set index, 'new' for free table space, or null. */
+function dropTargetAt(x, y) {
+  const el = document.elementFromPoint(x, y);
+  if (!el) return null;
+  const setEl = el.closest('[data-set-index]');
+  if (setEl) return Number(setEl.dataset.setIndex);
+  if (el.closest('[data-table]')) return 'new';
+  return null;
+}
+
+function highlightTarget(x, y) {
+  clearHighlight();
+  const el = document.elementFromPoint(x, y);
+  if (!el) return;
+  const hit = el.closest('[data-set-index], [data-table]');
+  if (hit) hit.classList.add('drop-hover');
+}
+
+function clearHighlight() {
+  document.querySelectorAll('.drop-hover').forEach((n) => n.classList.remove('drop-hover'));
+}
+
+// ---------- rendering ----------
+
+function tileLabel(t) {
+  return isJoker(t) ? 'J' : t.value;
+}
+
+function tileEl(t, extra = '') {
+  const el = document.createElement('div');
+  el.className = `tile ${isJoker(t) ? 'joker' : t.color} ${extra}`.trim();
+  el.textContent = tileLabel(t);
+  el.setAttribute('aria-label', isJoker(t) ? 'Joker' : `${t.color} ${t.value}`);
+  return el;
 }
 
 function render() {
   app.innerHTML = '';
+
   const bar = document.createElement('div');
   bar.className = 'bar';
-
   const sack = document.createElement('div');
   sack.className = 'sack';
   sack.textContent = `Sack: ${state.bag.length}`;
-  bar.appendChild(sack);
-
   const status = document.createElement('div');
   status.className = 'status';
   status.textContent = state.firstMeldDone ? 'Erste Auslage erledigt' : `Erste Auslage: ${rules.firstMeldMin} Punkte`;
-  bar.appendChild(status);
+  bar.append(sack, status);
   app.appendChild(bar);
 
   const table = document.createElement('section');
   table.className = 'table';
+  table.dataset.table = '';
   table.setAttribute('aria-label', 'Spieltisch');
-  for (const set of state.table) {
+  state.table.forEach((set, index) => {
     const row = document.createElement('div');
     row.className = 'set';
+    row.dataset.setIndex = String(index);
+    row.classList.toggle('invalid', !isSetValid(set, rules.allowWrap));
+    row.classList.toggle('tap-target', state.selected !== null);
+    row.addEventListener('click', () => {
+      if (state.selected !== null) placeTile(state.selected, index);
+    });
     for (const t of set) row.appendChild(tileEl(t));
     table.appendChild(row);
-  }
+  });
   if (state.table.length === 0) {
     const empty = document.createElement('p');
     empty.className = 'hint';
-    empty.textContent = 'Der Tisch ist leer. Lege Sets aus deiner Bank aus.';
+    empty.textContent = 'Der Tisch ist leer. Steine aus deiner Bank hierher ziehen.';
     table.appendChild(empty);
   }
   app.appendChild(table);
@@ -164,11 +256,16 @@ function render() {
   const rackTiles = document.createElement('div');
   rackTiles.className = 'rack-tiles';
   for (const t of state.rack) {
-    const el = tileEl(t, state.selected.has(t.id) ? 'selected' : '');
+    const el = tileEl(t, state.selected === t.id ? 'selected' : '');
     el.tabIndex = 0;
     el.setAttribute('role', 'button');
-    el.addEventListener('click', () => toggleSelect(t.id));
-    el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') toggleSelect(t.id); });
+    el.addEventListener('pointerdown', (e) => onRackPointerDown(e, t));
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        state.selected = state.selected === t.id ? null : t.id;
+        render();
+      }
+    });
     rackTiles.appendChild(el);
   }
   rack.appendChild(rackTiles);
@@ -177,7 +274,6 @@ function render() {
   const controls = document.createElement('div');
   controls.className = 'bar';
   controls.append(
-    button('Set legen', layDown),
     button('Stein ziehen', drawTile),
     button('Zug zurücksetzen', undoTurn),
     button('Ich bin fertig', finishTurn),
@@ -192,7 +288,7 @@ function render() {
 
   const msg = document.createElement('p');
   msg.className = 'hint';
-  msg.textContent = state.message;
+  msg.textContent = state.message || (state.selected !== null ? 'Tippe auf eine Kombination oder auf den Tisch, um den Stein zu legen.' : '');
   app.appendChild(msg);
 }
 
@@ -213,8 +309,7 @@ function start() {
   const p = document.createElement('p');
   p.className = 'hint';
   p.textContent = 'Ein gemütlicher Abend am Holztisch. Dies ist eine Solo-Probe ohne Mitspieler.';
-  const b = button('Neue Runde', newGame);
-  wrap.append(h, p, b);
+  wrap.append(h, p, button('Neue Runde', newGame));
   app.appendChild(wrap);
 }
 
