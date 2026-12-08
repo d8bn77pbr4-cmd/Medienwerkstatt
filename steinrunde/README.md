@@ -1,0 +1,48 @@
+# Steinrunde
+
+Online-Spiel mit Zahlensteinen für 2–4 Personen: private Räume mit Code oder Einladungslink, Echtzeit, Hausregeln, installierbar als App (PWA).
+
+**Live:** https://steinrunde.d8bn77pbr4.workers.dev
+
+Name, Steine und Joker-Motiv sind eigene Gestaltung. Die Seite lehnt sich an das bekannte Spielprinzip an, übernimmt aber keine Marke und kein Logo.
+
+## Schnellstart
+
+```bash
+npm install
+npm run build          # Vite → dist/
+npm run serve          # wrangler dev auf http://localhost:8787 (Worker + Durable Object + Seite)
+```
+
+Für schnelles Arbeiten an der Oberfläche zusätzlich `npm run dev` (Vite auf :5173, leitet `/api` an :8787 weiter).
+
+## Befehle
+
+| Befehl | Zweck |
+|---|---|
+| `npm run typecheck` | TypeScript für Seite, Worker und Tests |
+| `npm test` | Unit-Tests der Spiellogik (Node Test Runner, 38 Tests) |
+| `npm run test:e2e` | baut, startet `wrangler dev` mit Testschalter, Protokolltest + 2 Browsertests (2 Spieler) |
+| `npm run test:e2e -- https://…` | Browsertest gegen eine deployte Adresse |
+| `npm run icons` | rendert `public/icons/icon.svg` in die PNG-Größen |
+| `npm run deploy` | baut und veröffentlicht auf Cloudflare |
+
+## Aufbau
+
+```
+src/shared/   Spiellogik (eine Quelle für Server und Browser): Steine, Sätze, Regeln, Spielzustand, Protokoll
+src/worker/   Cloudflare Worker (HTTP-API) und Durable Object `Room` (ein Raum = ein Objekt, WebSockets)
+src/client/   React-Oberfläche: Startseite, Lobby, Spieltisch, Regel-Editor, Einstellungen, Anleitung
+public/       Manifest, Icons, Sicherheitsheader
+tests/e2e/    Protokoll- und Browsertests
+.10x/         Entscheidungen, ADRs, Reviews (Team-Protokoll)
+```
+
+## Dokumentation
+
+- [Installation](docs/INSTALLATION.md)
+- [Deployment](docs/DEPLOYMENT.md)
+- [Datenstruktur](docs/DATENSTRUKTUR.md)
+- [Regeln und Regel-Editor](docs/REGELN.md)
+- [Funktionen](docs/FUNKTIONEN.md)
+- [Projektstand](PROJECT_STATUS.md)
