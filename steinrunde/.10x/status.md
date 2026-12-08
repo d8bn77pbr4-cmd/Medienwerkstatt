@@ -1,9 +1,3 @@
 # Status – steinrunde
-Phase: Delivery Complete (2026-12-08)
-
-- [x] Phase 0–3: Spec, Strategie, Design (ADR-001, ADR-002), Planung
-- [x] Phase 4: Umsetzung (SDE, DBA)
-- [x] Phase 5: Verifikation (QA-Bericht, Security-Review)
-- [x] Phase 6: Deploy https://steinrunde.d8bn77pbr4.workers.dev, Live-Tests grün
-
-Offen: siehe ../PROJECT_STATUS.md
+Phase: v2 Planning Complete → Implementation (2026-12-08)
+v1 live. v2: Spec specs/2026-12-08-steinrunde-v2-design.md, ADR-003/004/005, Baseline-Messung reviews/2026-12-08-perf-baseline.json.

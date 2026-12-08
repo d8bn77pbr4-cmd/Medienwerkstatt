@@ -1,3 +1,3 @@
 # staff-engineer
 
-Aktive Features: steinrunde (siehe steinrunde.md)
+Aktive Features: steinrunde (v1, live), steinrunde-v2 (in Arbeit)
