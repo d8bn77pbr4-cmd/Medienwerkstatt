@@ -1,2 +1,2 @@
 # Handoff
-v2 ist live und getestet (lokal + live). Offene Punkte für eine nächste Runde: Test auf echten Geräten, Screenreader-Prüfung, GameScreen-Zuglogik in einen Hook auslagern, Rate-Limit für Raumanlage. Leistungsmessung vor jeder UI-Änderung wiederholen (tests/perf/measure.mjs).
+v3 in Arbeit. Reihenfolge decisions/engineering-manager/steinrunde-v3.md, Umsetzung nach decisions/senior-engineer/steinrunde-v3.md. Nutzerentscheide in der Spec (Joker neben die Reihe, Hausregel streng, Handy hoch+quer).
