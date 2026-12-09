@@ -95,9 +95,8 @@ await step('room with a desktop host and a phone guest', async () => {
   await P.getByRole('button', { name: 'Mitspielen' }).click();
   await A.getByRole('button', { name: 'Runde starten' }).click();
   await A.waitForFunction(() => document.querySelectorAll('.rack [data-tid]').length >= 14);
-  assert.equal(await A.locator('.game.desk').count(), 1, 'desktop layout');
-  assert.equal(await P.locator('.game.phone').count(), 1, 'phone layout');
-  assert.equal(await A.locator('.seat.seat-top').count(), 1, 'opponent sits across the table');
+  await A.waitForSelector('.game.desk .seat.seat-top', { timeout: 8000 }); // opponent sits across the table
+  await P.waitForSelector('.game.phone', { timeout: 8000 });
 });
 
 const rackA = [t(R, 6, 1), t(K, 8, 1), t(B, 8, 1), t(K, 11, 1), t(K, 12, 1), t(K, 13, 1), t(O, 13, 1)];

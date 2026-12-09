@@ -1,6 +1,6 @@
 # Projektstand – Steinrunde
 
-Stand: 2026-12-09 (v3) · Live: https://steinrunde.d8bn77pbr4.workers.dev (öffentlich, ohne Anmeldung)
+Stand: 2026-12-09 (v3, Worker-Version 0d28f9b4) · Live: https://steinrunde.d8bn77pbr4.workers.dev (öffentlich, ohne Anmeldung)
 
 ## Fertig
 - Spiellogik in TypeScript (`src/shared`), vom Server und vom Browser gemeinsam genutzt: Steine, Gruppen, Reihen, Joker, erstes Auslegen, Umbauen, Strafen, Zeitlimit, Passen, Wertung, Hausregeln.
@@ -35,6 +35,8 @@ Stand: 2026-12-09 (v3) · Live: https://steinrunde.d8bn77pbr4.workers.dev (öffe
 | Browsertest lokal, Handy beginnt (Antippen) | 13/13 |
 | Protokolltest live (`--live`) | 19/19 |
 | Browsertest live (ohne festen Startwert) | 11/11 |
+| v3 live (`tests/e2e/v3-live.mjs`: Layouts, kein Seitenscroll, Zurück-Schutz, Reload) | 7/7 |
+| Test-Hook live | aus (404) |
 | Performance (`tests/perf/measure.mjs`, iPhone 13, CPU 4×) | v3: 58,9–59,4 FPS, p95 16,8 ms; Tisch mit 21 Sätzen 58,9 FPS, 1 Ruckler in 7,7 s |
 
 Browsertests prüfen: Laden, Manifest, Service Worker, Offline-Start, Raum erstellen, per Link beitreten, Start, Bänke getrennt (auch in den WebSocket-Frames), erstes Auslegen per Drag und per Tippen, Live-Entwurf beim Gegenüber, Pflichtziehen (Banner, markierter Stein, kein Ziehknopf), Zug ohne Legen, Reload behält Platz und freie Bankordnung, kein horizontales Überlaufen auf Handy/Tablet/Desktop, keine Skriptfehler.

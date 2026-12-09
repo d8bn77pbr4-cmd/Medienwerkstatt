@@ -1,2 +1,2 @@
-# Handoff → DevOps/SRE (2026-12-09)
-v3 lokal fertig und geprüft (siehe decisions/qa/steinrunde-v3.md, security/steinrunde-v3.md). Deploy mit `npx wrangler deploy` (Account-ID ohne Suffix), danach live: Protokoll `--live`, Browsertest, v3-Kernprüfungen ohne Test-Hook (Zurück-Geste, Layout-Klassen, kein Seitenscroll), `/api/rooms/X/test` muss 404 liefern.
+# Handoff (2026-12-09)
+v3 live (0d28f9b4). Runbook: decisions/sre/steinrunde-v3.md; Rückweg: decisions/devops/steinrunde-v3.md. Offen: Test auf echten Geräten (iPhone-Zurück-Wischen, Android-Vollbild), optional Zoom-Knopf, GameScreen in Hooks aufteilen.
