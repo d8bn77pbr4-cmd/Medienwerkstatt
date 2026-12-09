@@ -1,11 +1,10 @@
-import type { View } from './game.ts';
+import type { SetPos, View } from './game.ts';
 import type { Rules } from './settings.ts';
 
 /** Messages the browser sends over the room WebSocket. */
 export type ClientMsg =
-  | { t: 'draw'; n: number }
-  | { t: 'commit'; n: number; table: number[][]; acceptPenalty?: boolean }
-  | { t: 'draft'; n: number; table: number[][] }
+  | { t: 'commit'; n: number; table: number[][]; pos?: SetPos[]; acceptPenalty?: boolean }
+  | { t: 'draft'; n: number; table: number[][]; pos?: SetPos[] }
   | { t: 'start' }
   | { t: 'rules'; rules: Rules }
   | { t: 'kick'; id: string }
@@ -15,7 +14,7 @@ export type ClientMsg =
 /** Messages the room sends. */
 export type ServerMsg =
   | { t: 'state'; view: View }
-  | { t: 'draft'; n: number; table: number[][]; by: string }
+  | { t: 'draft'; n: number; table: number[][]; pos: SetPos[]; by: string }
   | { t: 'error'; code: string; message: string }
   | { t: 'removed'; reason: string };
 

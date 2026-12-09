@@ -21,10 +21,12 @@ Für schnelles Arbeiten an der Oberfläche zusätzlich `npm run dev` (Vite auf :
 | Befehl | Zweck |
 |---|---|
 | `npm run typecheck` | TypeScript für Seite, Worker und Tests |
-| `npm test` | Unit-Tests der Spiellogik (Node Test Runner, 38 Tests) |
+| `npm test` | Unit-Tests: Spiellogik, Tisch-Raster, Bank-Plätze, Zuganalyse (Node Test Runner, 60 Tests) |
 | `npm run test:e2e` | baut, startet `wrangler dev` mit Testschalter, Protokolltest + 2 Browsertests (2 Spieler) |
 | `npm run test:e2e -- https://…` | Browsertest gegen eine deployte Adresse |
 | `npm run icons` | rendert `public/icons/icon.svg` in die PNG-Größen |
+| `npm run textures` | rendert die Holztexturen nach `public/tex/` (einmalig, nicht zur Laufzeit) |
+| `node --experimental-strip-types tests/perf/measure.mjs URL --rate 4` | Leistungsmessung (iPhone-13-Emulation, CPU gedrosselt) |
 | `npm run deploy` | baut und veröffentlicht auf Cloudflare |
 
 ## Aufbau
@@ -33,8 +35,10 @@ Für schnelles Arbeiten an der Oberfläche zusätzlich `npm run dev` (Vite auf :
 src/shared/   Spiellogik (eine Quelle für Server und Browser): Steine, Sätze, Regeln, Spielzustand, Protokoll
 src/worker/   Cloudflare Worker (HTTP-API) und Durable Object `Room` (ein Raum = ein Objekt, WebSockets)
 src/client/   React-Oberfläche: Startseite, Lobby, Spieltisch, Regel-Editor, Einstellungen, Anleitung
-public/       Manifest, Icons, Sicherheitsheader
+  game/       Spieltisch v2: Raster-Layout, Bank-Plätze, Ziehen (useDrag), Positions-Steine, Animationen
+public/       Manifest, Icons, Holztexturen, Sicherheitsheader
 tests/e2e/    Protokoll- und Browsertests
+tests/perf/   Leistungsmessung (Frames, lange Tasks, Malen)
 .10x/         Entscheidungen, ADRs, Reviews (Team-Protokoll)
 ```
 

@@ -102,23 +102,16 @@ export function RuleEditor({ id }: { id: string }) {
             <Stepper label="Zeit pro Zug" value={rules.turnSeconds} min={0} max={lim.turnSeconds[1]} step={15} unit="s" onChange={(v) => set('turnSeconds', v)} />
           </div>
           {rules.turnSeconds > 0 && (
-            <>
-              <div className="rule-row">
-                <span><span className="field-label">Bei Zeitablauf ziehen</span><span className="field-hint">Steine aus dem Beutel</span></span>
-                <Stepper label="Bei Zeitablauf ziehen" value={rules.timeoutDraw} min={0} max={lim.timeoutDraw[1]} onChange={(v) => set('timeoutDraw', v)} />
-              </div>
-              <div className="rule-row">
-                <span><span className="field-label">Strafe bei Zeitablauf</span><span className="field-hint">zusätzliche Strafsteine</span></span>
-                <Stepper label="Strafe bei Zeitablauf" value={rules.timeoutPenalty} min={0} max={lim.timeoutPenalty[1]} onChange={(v) => set('timeoutPenalty', v)} />
-              </div>
-            </>
+            <div className="rule-row">
+              <span><span className="field-label">Strafe bei Zeitablauf</span><span className="field-hint">Strafsteine; 0 = der Zug endet nur</span></span>
+              <Stepper label="Strafe bei Zeitablauf" value={rules.timeoutPenalty} min={0} max={lim.timeoutPenalty[1]} onChange={(v) => set('timeoutPenalty', v)} />
+            </div>
           )}
           <div className="rule-row">
             <span><span className="field-label">Strafe für ungültigen Zug</span><span className="field-hint">0 = ungültige Züge werden nur abgelehnt</span></span>
             <Stepper label="Strafe für ungültigen Zug" value={rules.invalidPenalty} min={0} max={lim.invalidPenalty[1]} onChange={(v) => set('invalidPenalty', v)} />
           </div>
         </div>
-        <Toggle label="Ziehen beendet den Zug" hint="Aus: Nach dem Ziehen darf man noch legen." checked={rules.drawEndsTurn} onChange={(v) => set('drawEndsTurn', v)} />
         <Toggle label="Schrittweise rückgängig" hint="Den ganzen Zug zurücksetzen geht immer." checked={rules.allowUndo} onChange={(v) => set('allowUndo', v)} />
         <Toggle label="Reihen über 13 hinaus" hint="Erlaubt 12-13-1 oder 13-1-2. Jede Zahl höchstens einmal, also höchstens 13 Steine." checked={rules.allowWrap} onChange={(v) => set('allowWrap', v)} />
         <Field label="Eigene Hausregeln (Notiz für alle)" hint={`${rules.note.length}/${NOTE_MAX} Zeichen`}>

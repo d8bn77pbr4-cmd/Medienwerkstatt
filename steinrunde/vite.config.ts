@@ -14,7 +14,7 @@ function serviceWorker(): Plugin {
     apply: 'build',
     generateBundle(_opts, bundle) {
       const files = Object.keys(bundle).filter((f) => /\.(js|css|svg|png|woff2?)$/.test(f)).map((f) => `/${f}`);
-      const precache = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon.svg', ...files];
+      const precache = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon.svg', '/tex/wood.webp', '/tex/walnut.webp', ...files];
       const src = readFileSync(new URL('./src/client/sw-template.js', import.meta.url), 'utf8')
         .replace('__VERSION__', VERSION.replace(/\W/g, ''))
         .replace('__PRECACHE__', JSON.stringify([...new Set(precache)]));

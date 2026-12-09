@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import {
-  addPlayer, cleanName, commit, createRoom, draw, GameError, removePlayer, setRules, skipTurn, startRound,
+  addPlayer, cleanName, commit, cleanPos, createRoom, GameError, migrateState, removePlayer, setRules, skipTurn, startRound,
   timeout, viewFor, MAX_SETS, type GameState,
 } from '../shared/game.ts';
 import { isValidTileId, seededRng } from '../shared/tiles.ts';
@@ -54,6 +54,8 @@ export class Room extends DurableObject<Env> {
   /** sha256(token) -> player id */
   private auth: Record<string, string> = {};
   private lastDraft = 0;
+  private pendingDraft: { pid: string; msg: { n: number; table: number[][]; pos?: unknown } } | null = null;
+  private draftTimer: ReturnType<typeof setTimeout> | null = null;
   /** Fixed shuffle seed, only with TEST_HOOKS=1 (local end-to-end tests). */
   private seed: number | null = null;
 
@@ -62,7 +64,8 @@ export class Room extends DurableObject<Env> {
     // heartbeats are answered without waking the object from hibernation
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"ping"}', '{"t":"pong"}'));
     ctx.blockConcurrencyWhile(async () => {
-      this.game = (await ctx.storage.get<GameState>('game')) ?? null;
+      const stored = (await ctx.storage.get<GameState>('game')) ?? null;
+      this.game = stored ? migrateState(stored) : null;
       this.auth = (await ctx.storage.get<Record<string, string>>('auth')) ?? {};
       this.seed = (await ctx.storage.get<number>('seed')) ?? null;
     });
@@ -229,11 +232,8 @@ export class Room extends DurableObject<Env> {
         case 'draft':
           this.relayDraft(a.pid, msg);
           return;
-        case 'draw':
-          draw(g, a.pid, msg.n, now);
-          break;
         case 'commit': {
-          const r = commit(g, a.pid, msg.n, msg.table, msg.acceptPenalty === true, now);
+          const r = commit(g, a.pid, msg.n, msg.table, msg.acceptPenalty === true, now, msg.pos);
           if (r.penalized) {
             this.send(ws, { t: 'error', code: 'penalty', message: `Ungültiger Zug – du hast ${g.rules.invalidPenalty} Strafsteine gezogen.` });
           }
@@ -264,6 +264,8 @@ export class Room extends DurableObject<Env> {
           break;
         }
         default:
+          // e.g. an old cached app that still sends „draw“ (ADR-003): tell it to update
+          this.send(ws, { t: 'error', code: 'unknown', message: 'Diese Aktion gibt es nicht (mehr) – bitte die Seite neu laden.' });
           return;
       }
       await this.save();
@@ -278,22 +280,40 @@ export class Room extends DurableObject<Env> {
   }
 
   /** Live preview of the active player's arrangement. Only tiles that may be public are relayed. */
-  private relayDraft(pid: string, msg: { n: number; table: number[][] }): void {
+  private relayDraft(pid: string, msg: { n: number; table: number[][]; pos?: unknown }): void {
     const g = this.game!;
     if (g.phase !== 'playing' || !g.turn || g.turn.n !== msg.n) return;
     const cur = g.players[g.turn.idx];
     if (cur.id !== pid || !Array.isArray(msg.table) || msg.table.length > MAX_SETS) return;
+    // Rate limit with a trailing send, so the last arrangement of a burst always reaches the others.
     const now = Date.now();
-    if (now - this.lastDraft < DRAFT_MIN_GAP) return;
+    const wait = this.lastDraft + DRAFT_MIN_GAP - now;
+    if (wait > 0) {
+      this.pendingDraft = { pid, msg };
+      if (!this.draftTimer) {
+        this.draftTimer = setTimeout(() => {
+          this.draftTimer = null;
+          const p = this.pendingDraft;
+          this.pendingDraft = null;
+          if (p) this.relayDraft(p.pid, p.msg);
+        }, wait);
+      }
+      return;
+    }
     this.lastDraft = now;
     const allowed = new Set([...g.table.flat(), ...cur.rack]);
     const table: number[][] = [];
-    for (const s of msg.table) {
+    const rawPos = Array.isArray(msg.pos) ? msg.pos : [];
+    const keptPos: unknown[] = [];
+    msg.table.forEach((s, i) => {
       if (!Array.isArray(s) || s.length > 13) return;
       const clean = s.filter((id) => isValidTileId(id, g.rules.jokerCount) && allowed.has(id));
-      if (clean.length) table.push(clean);
-    }
-    const out = JSON.stringify({ t: 'draft', n: msg.n, table, by: pid } satisfies ServerMsg);
+      if (clean.length) {
+        table.push(clean);
+        keptPos.push(rawPos[i]);
+      }
+    });
+    const out = JSON.stringify({ t: 'draft', n: msg.n, table, pos: cleanPos(keptPos, table.length), by: pid } satisfies ServerMsg);
     for (const ws of this.ctx.getWebSockets()) {
       const a = ws.deserializeAttachment() as Attachment | null;
       if (a && a.pid !== pid) {

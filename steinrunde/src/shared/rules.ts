@@ -147,3 +147,49 @@ export function checkTable(sets: readonly (readonly number[])[], allowWrap: bool
 export function setKey(ids: readonly number[]): string {
   return [...ids].sort((a, b) => a - b).join(',');
 }
+
+/**
+ * If two valid runs together form one valid run (same colour, numbers continue, jokers allowed,
+ * at most 13 tiles), returns the joined run in order; otherwise null. Groups are never joined.
+ */
+export function joinRuns(a: readonly number[], b: readonly number[], allowWrap: boolean): number[] | null {
+  const ca = checkSet(a, allowWrap);
+  const cb = checkSet(b, allowWrap);
+  if (!ca.ok || !cb.ok || ca.kind !== 'run' || cb.kind !== 'run') return null;
+  const both = checkSet([...ca.order, ...cb.order], allowWrap);
+  return both.ok && both.kind === 'run' ? both.order : null;
+}
+
+/**
+ * Joins every pair of runs that continue each other (e.g. B3-B5 + B6-B8 → B3…B8) until nothing
+ * changes. `from[i]` is the index of the input set the i-th output set grew from. `canJoin` may
+ * veto a pair (e.g. a player before the first meld must not extend sets that already lay).
+ */
+export function mergeRuns(
+  sets: readonly (readonly number[])[],
+  allowWrap: boolean,
+  canJoin: (a: number, b: number) => boolean = () => true,
+): { sets: number[][]; from: number[] } {
+  const out = sets.map((s) => [...s]);
+  const from = sets.map((_, i) => i);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    outer: for (let i = 0; i < out.length; i++) {
+      for (let j = 0; j < out.length; j++) {
+        if (i === j || !canJoin(from[i], from[j])) continue;
+        const joined = joinRuns(out[i], out[j], allowWrap);
+        if (!joined) continue;
+        const keep = Math.min(i, j);
+        const drop = Math.max(i, j);
+        out[keep] = joined;
+        from[keep] = from[i];
+        out.splice(drop, 1);
+        from.splice(drop, 1);
+        changed = true;
+        break outer;
+      }
+    }
+  }
+  return { sets: out, from };
+}

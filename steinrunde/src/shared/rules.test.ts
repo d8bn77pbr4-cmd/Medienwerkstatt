@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { allTileIds, face, isJoker, seededRng, shuffle, tileId, tilePenalty, NUMBERED_TILES } from './tiles.ts';
-import { checkSet, setKey } from './rules.ts';
+import { checkSet, joinRuns, mergeRuns, setKey } from './rules.ts';
 import { DEFAULT_RULES, sanitizeRules } from './settings.ts';
 import { normalizeCode } from './protocol.ts';
 
@@ -121,4 +121,30 @@ test('room codes are normalised', () => {
   assert.equal(normalizeCode('K7M-X2P'), 'K7MX2P');
   assert.equal(normalizeCode('K7M0X2'), null, 'no zero in the alphabet');
   assert.equal(normalizeCode('ABC'), null);
+});
+
+test('joinRuns: continuing runs of one colour join, groups and gaps do not', () => {
+  const B = 2, R = 1, K = 0;
+  const t = (c: 0 | 1 | 2 | 3, v: number) => tileId(c, v, 0);
+  const J = NUMBERED_TILES;
+  assert.deepEqual(joinRuns([t(B, 3), t(B, 4), t(B, 5)], [t(B, 6), t(B, 7), t(B, 8)], false), [3, 4, 5, 6, 7, 8].map((v) => t(B, v)));
+  assert.deepEqual(joinRuns([t(B, 6), t(B, 7), t(B, 8)], [t(B, 3), t(B, 4), t(B, 5)], false)?.length, 6, 'order does not matter');
+  assert.equal(joinRuns([t(B, 3), t(B, 4), t(B, 5)], [t(B, 7), t(B, 8), t(B, 9)], false), null, 'gap');
+  assert.equal(joinRuns([t(B, 3), t(B, 4), t(B, 5)], [t(R, 6), t(R, 7), t(R, 8)], false), null, 'colour');
+  assert.equal(joinRuns([t(B, 5), t(R, 5), t(K, 5)], [t(B, 6), t(B, 7), t(B, 8)], false), null, 'group');
+  assert.ok(joinRuns([t(B, 4), J, t(B, 6)], [t(B, 7), t(B, 8), t(B, 9)], false), 'joker inside');
+  const long = [1, 2, 3, 4, 5, 6, 7].map((v) => t(B, v));
+  assert.ok(joinRuns(long, [8, 9, 10, 11, 12, 13].map((v) => t(B, v)), false), '13 tiles is fine');
+  assert.equal(joinRuns([t(B, 11), t(B, 12), t(B, 13)], [t(B, 1), t(B, 2), t(B, 3)], false), null, 'no wrap');
+  assert.ok(joinRuns([t(B, 11), t(B, 12), t(B, 13)], [t(B, 1), t(B, 2), t(B, 3)], true), 'wrap house rule');
+});
+
+test('mergeRuns joins chains and respects a veto', () => {
+  const t = (v: number) => tileId(2, v, 0);
+  const sets = [[t(1), t(2), t(3)], [t(7), t(8), t(9)], [t(4), t(5), t(6)]];
+  const all = mergeRuns(sets, false);
+  assert.equal(all.sets.length, 1);
+  assert.equal(all.sets[0].length, 9);
+  const none = mergeRuns(sets, false, () => false);
+  assert.equal(none.sets.length, 3);
 });

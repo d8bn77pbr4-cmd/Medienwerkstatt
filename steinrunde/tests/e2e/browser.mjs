@@ -25,7 +25,7 @@ const watch = (page, who) => {
   page.on('pageerror', (e) => errors.push(`${who}: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error' && !/WebSocket|Failed to load resource/.test(m.text())) errors.push(`${who}: ${m.text()}`); });
 };
-const ctxA = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+const ctxA = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: shotDir ? 2 : 1 });
 const ctxB = await browser.newContext({ ...devices['iPhone 13'] });
 const A = await ctxA.newPage();
 const B = await ctxB.newPage();
@@ -37,7 +37,7 @@ const starterArg = args.includes('--starter') ? Number(args[args.indexOf('--star
 const seedInfo = seeded ? findSeed({ starter: starterArg }) : null;
 let code;
 const rackIds = async (page) => page.$$eval('.rack [data-tid]', (els) => els.map((e) => Number(e.getAttribute('data-tid'))));
-const tableCount = (page) => page.locator('.table-sets [data-tid]').count();
+const tableCount = (page) => page.locator('.board [data-tid]').count();
 const noOverflow = async (page, label) => {
   const o = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   assert.ok(o <= 1, `${label}: horizontal overflow ${o}px`);
@@ -93,67 +93,101 @@ await step('guest joins by link on a phone', async () => {
   await A.getByRole('button', { name: 'Runde starten' }).waitFor();
   await noOverflow(B, 'lobby phone');
 });
-await step('host starts, both see 14 tiles', async () => {
+await step('host starts: 14 tiles each, the starter draws the 15th', async () => {
   await A.getByRole('button', { name: 'Runde starten' }).click();
-  await A.waitForFunction(() => document.querySelectorAll('.rack [data-tid]').length === 14);
-  await B.waitForFunction(() => document.querySelectorAll('.rack [data-tid]').length === 14);
+  await A.waitForFunction(() => document.querySelectorAll('.rack [data-tid]').length >= 14);
+  await B.waitForFunction(() => document.querySelectorAll('.rack [data-tid]').length >= 14);
+  await A.waitForTimeout(300);
   const [ra, rb] = [await rackIds(A), await rackIds(B)];
+  assert.deepEqual([ra.length, rb.length].sort(), [14, 15]);
   assert.deepEqual(ra.filter((id) => rb.includes(id)), []);
   for (const raw of framesB) for (const id of ra) assert.ok(!new RegExp(`"rack":\\[[^\\]]*\\b${id}\\b`).test(raw) || rb.includes(id), 'A rack id leaked to B');
 });
 let act, wait;
-await step('active player is shown', async () => {
-  await A.waitForFunction(() => document.querySelector('.btn.finish:not([disabled])') || document.querySelector('.btn.secondary:not([disabled])'), null, { timeout: 2000 }).catch(() => {});
-  const aTurn = await A.locator('button.btn.secondary', { hasText: /Stein ziehen|Passen/ }).isEnabled();
+const tileSlot = (page) => page.$$eval('.rack [data-tid]', (els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-tid'), e.style.transform])));
+await step('active player is shown with the drawn tile highlighted', async () => {
+  const aTurn = await A.locator('.game.my-turn').count();
   [act, wait] = aTurn ? [A, B] : [B, A];
-  await act.getByText('Du bist dran!').first().waitFor({ timeout: 4000 }).catch(() => {});
-  assert.ok(!(await wait.locator('button.btn.secondary', { hasText: /Stein ziehen|Passen/ }).isEnabled()));
+  assert.equal((await rackIds(act)).length, 15);
+  await act.locator('.turn-banner', { hasText: 'Du bist dran' }).waitFor({ timeout: 3000 });
+  assert.equal(await act.locator('.rack .tile.drawn').count(), 1, 'drawn tile is highlighted');
+  assert.equal(await wait.locator('.game.my-turn').count(), 0);
+  assert.ok(await wait.locator('.btn.finish').isDisabled());
+  assert.equal(await act.getByRole('button', { name: /Stein ziehen/ }).count(), 0, 'no draw button any more');
 });
 if (seedInfo) {
-  await step('lay first meld by drag and tap, other player sees it', async () => {
+  await step('lay first meld by drag and tap, other player sees it live', async () => {
     const ids = seedInfo.meld.sets[0];
     const rack = await rackIds(act);
     assert.ok(ids.every((id) => rack.includes(id)), 'meld tiles are in the active rack');
-    // first tile by dragging onto the table
+    await act.waitForFunction(() => !document.querySelector('.game.locked'));
     const tile = act.locator(`.rack [data-tid="${ids[0]}"]`);
-    const box = await tile.boundingBox();
-    const tbl = await act.locator('.table-sets').boundingBox();
     if (act === A) {
+      // first tile by dragging onto the table
+      const box = await tile.boundingBox();
+      const tbl = await act.locator('.board').boundingBox();
       await act.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await act.mouse.down();
       await act.mouse.move(box.x + 40, box.y - 60, { steps: 6 });
-      await act.mouse.move(tbl.x + tbl.width / 2, tbl.y + tbl.height / 2, { steps: 10 });
+      await act.mouse.move(tbl.x + tbl.width / 3, tbl.y + 60, { steps: 12 });
+      await act.waitForFunction(() => getComputedStyle(document.querySelector('.board .drop-mark')).opacity === '1');
       await act.mouse.up();
     } else {
       await tile.click();
       await act.getByRole('button', { name: '+ Neuer Satz' }).click();
     }
-    await act.waitForFunction((id) => !!document.querySelector(`.table-sets [data-tid="${id}"]`), ids[0]);
-    // remaining tiles by tap-to-place onto the set
+    await act.waitForFunction((id) => !!document.querySelector(`.board [data-tid="${id}"]`), ids[0]);
+    // remaining tiles: tap in the rack, then tap a tile of the set on the table
     for (const id of ids.slice(1)) {
       await act.locator(`.rack [data-tid="${id}"]`).click();
-      await act.locator('.table-sets .set').first().click({ position: { x: 4, y: 4 } });
-      await act.waitForFunction((x) => !!document.querySelector(`.table-sets [data-tid="${x}"]`), id);
+      await act.locator(`.board [data-tid="${ids[0]}"]`).click();
+      await act.waitForFunction((x) => !!document.querySelector(`.board [data-tid="${x}"]`), id);
     }
-    // live draft reaches the other player before commit
-    await wait.waitForFunction((n) => document.querySelectorAll('.table-sets [data-tid]').length === n, ids.length, { timeout: 4000 });
+    assert.equal(await act.locator('.set-frame.good').count(), 1, 'the new set is marked valid');
+    await wait.waitForFunction((n) => document.querySelectorAll('.board [data-tid]').length === n, ids.length, { timeout: 4000 });
     await act.getByRole('button', { name: /ICH BIN FERTIG/ }).click();
-    await act.waitForFunction((n) => document.querySelectorAll('.rack [data-tid]').length === 14 - n, ids.length);
+    await act.waitForFunction((n) => document.querySelectorAll('.rack [data-tid]').length === 15 - n, ids.length);
     assert.equal(await tableCount(wait), ids.length);
+    // the table looks the same for both: same rows and order
+    const order = (page) => page.$$eval('.board [data-tid]', (els) => els.map((e) => e.getAttribute('data-tid')).join(','));
+    assert.equal(await order(wait), await order(act));
   });
   [act, wait] = [wait, act];
+  await step('next player drew at turn start', async () => {
+    await act.locator('.game.my-turn').waitFor({ timeout: 4000 });
+    assert.equal((await rackIds(act)).length, 15);
+    assert.equal(await act.locator('.rack .tile.drawn').count(), 1);
+  });
 }
-await step('drawing a tile passes the turn', async () => {
-  const before = (await rackIds(act)).length;
-  await act.getByRole('button', { name: /Stein ziehen/ }).click();
-  await act.waitForFunction((n) => document.querySelectorAll('.rack [data-tid]').length === n + 1, before);
-  await wait.locator('button.btn.secondary', { hasText: /Stein ziehen/ }).and(wait.locator(':enabled')).waitFor({ timeout: 4000 });
+await step('ending the turn without a move: no extra tile for me, the next player draws', async () => {
+  await act.waitForFunction(() => !document.querySelector('.game.locked'));
+  const mine = (await rackIds(act)).length;
+  const theirs = (await rackIds(wait)).length;
+  await act.getByRole('button', { name: /ICH BIN FERTIG/ }).click();
+  await wait.locator('.game.my-turn').waitFor({ timeout: 4000 });
+  await wait.waitForFunction((n) => document.querySelectorAll('.rack [data-tid]').length === n + 1, theirs);
+  assert.equal((await rackIds(act)).length, mine);
+  [act, wait] = [wait, act];
 });
-await step('reload keeps seat and rack', async () => {
-  const before = (await rackIds(A)).sort();
+await step('rack order is free and survives a reload', async () => {
+  const ids = await rackIds(A);
+  const id = ids[0];
+  const tile = A.locator(`.rack [data-tid="${id}"]`);
+  const box = await tile.boundingBox();
+  const rk = await A.locator('.rack').boundingBox();
+  // drop it at the far right of the second ledge (a free slot, leaving a gap)
+  await A.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await A.mouse.down();
+  await A.mouse.move(box.x + 30, box.y + 10, { steps: 4 });
+  await A.mouse.move(rk.x + rk.width - box.width, rk.y + rk.height - box.height * 0.8, { steps: 10 });
+  await A.mouse.up();
+  await A.waitForTimeout(400);
+  const before = await tileSlot(A);
+  assert.notEqual(before[id], undefined);
   await A.reload();
-  await A.waitForFunction((n) => document.querySelectorAll('.rack [data-tid]').length === n, before.length);
-  assert.deepEqual((await rackIds(A)).sort(), before);
+  await A.waitForFunction((n) => document.querySelectorAll('.rack [data-tid]').length === n, ids.length);
+  await A.waitForTimeout(300);
+  assert.deepEqual(await tileSlot(A), before);
 });
 await step('layouts fit phone, tablet and desktop', async () => {
   await noOverflow(A, 'game desktop');
@@ -176,6 +210,6 @@ if (shotDir) {
   await A.screenshot({ path: `${shotDir}/desktop.png` });
   await B.screenshot({ path: `${shotDir}/phone.png` });
 }
-await step('no script errors', async () => { assert.deepEqual(errors, []); });
+await step('no script errors', async () => { if (errors.length) console.log(errors.slice(0, 6).join('\n')); assert.deepEqual(errors, []); });
 await browser.close();
 console.log(`\n${results.filter((r) => r[0] === 'ok').length}/${results.length} browser steps passed`);

@@ -1,5 +1,5 @@
 import { allTileIds, isValidTileId, shuffle, tilePenalty } from './tiles.ts';
-import { checkSet, setKey } from './rules.ts';
+import { checkSet, mergeRuns, setKey } from './rules.ts';
 import { type Rules, sanitizeRules, MAX_PLAYERS, MIN_PLAYERS } from './settings.ts';
 
 export type Phase = 'lobby' | 'playing' | 'ended';
@@ -18,8 +18,12 @@ export interface TurnState {
   idx: number;
   startedAt: number;
   deadline: number | null;
-  drew: boolean;
+  /** Tile drawn automatically at the start of this turn; null when the pool was empty. */
+  drawn: number | null;
 }
+
+/** Cosmetic table position hint per set: [row, column] in the placing client's grid. */
+export type SetPos = [number, number] | null;
 
 export type EventType =
   | 'join' | 'leave' | 'kick' | 'rules' | 'start' | 'draw' | 'pass' | 'done'
@@ -51,8 +55,10 @@ export interface RoundResult {
   rows: ResultRow[];
 }
 
+export const STATE_VERSION = 2;
+
 export interface GameState {
-  v: 1;
+  v: number;
   code: string;
   phase: Phase;
   hostId: string;
@@ -60,6 +66,8 @@ export interface GameState {
   players: PlayerState[];
   pool: number[];
   table: number[][];
+  /** Layout hints aligned with `table` (cosmetic, never used for validation). */
+  tablePos: SetPos[];
   turn: TurnState | null;
   turnCounter: number;
   /** Consecutive passes while the pool is empty. */
@@ -90,13 +98,25 @@ export interface View {
   rules: Rules;
   players: PlayerView[];
   table: number[][];
+  tablePos: SetPos[];
   rack: number[];
   poolCount: number;
-  turn: { n: number; playerId: string; deadline: number | null; drew: boolean; startedAt: number } | null;
+  turn: TurnView | null;
   round: number;
   result: RoundResult | null;
   events: GameEvent[];
   serverNow: number;
+}
+
+export interface TurnView {
+  n: number;
+  playerId: string;
+  deadline: number | null;
+  startedAt: number;
+  /** The tile drawn at turn start – only in the view of the player whose turn it is. */
+  drawn: number | null;
+  /** False when the pool was empty at turn start (no tile drawn, ending without a move is a pass). */
+  drew: boolean;
 }
 
 export class GameError extends Error {
@@ -147,7 +167,7 @@ function deadlineFor(rules: Rules, now: number): number | null {
 
 export function createRoom(code: string, host: { id: string; name: string }, rules: unknown, now: number): GameState {
   return {
-    v: 1,
+    v: STATE_VERSION,
     code,
     phase: 'lobby',
     hostId: host.id,
@@ -155,6 +175,7 @@ export function createRoom(code: string, host: { id: string; name: string }, rul
     players: [{ id: host.id, name: cleanName(host.name), rack: [], melded: false, total: 0 }],
     pool: [],
     table: [],
+    tablePos: [],
     turn: null,
     turnCounter: 0,
     passes: 0,
@@ -200,18 +221,34 @@ export function startRound(state: GameState, actorId: string, rng: () => number,
   });
   state.pool = ids.slice(n * rules.startTiles);
   state.table = [];
+  state.tablePos = [];
   state.passes = 0;
   state.result = null;
   state.startIdx = state.round === 0 ? Math.floor(rng() * n) : (state.startIdx + 1) % n;
   state.round++;
   state.phase = 'playing';
-  state.turnCounter++;
-  state.turn = { n: state.turnCounter, idx: state.startIdx, startedAt: now, deadline: deadlineFor(rules, now), drew: false };
   pushEvent(state, {
     type: 'start', playerId: actorId, at: now, count: 0, ids: [],
     text: `Runde ${state.round} beginnt. ${state.players[state.startIdx].name} fängt an.`,
   });
+  startTurn(state, state.startIdx, now);
   state.updatedAt = now;
+}
+
+/**
+ * The only place where a turn begins. The player draws exactly one tile from the pool in the same
+ * state change that hands them the turn, so a turn can never start without the draw, the draw can
+ * never happen twice (no client command exists for it) and a reconnect just shows the stored state.
+ */
+function startTurn(state: GameState, idx: number, now: number): void {
+  const p = state.players[idx];
+  state.turnCounter++;
+  const drawn = state.pool.length > 0 ? state.pool.pop()! : null;
+  if (drawn !== null) p.rack.push(drawn);
+  state.turn = { n: state.turnCounter, idx, startedAt: now, deadline: deadlineFor(state.rules, now), drawn };
+  pushEvent(state, drawn !== null
+    ? { type: 'draw', playerId: p.id, at: now, count: 1, ids: [drawn], text: `${p.name} ist dran und zieht einen Stein.` }
+    : { type: 'draw', playerId: p.id, at: now, count: 0, ids: [], text: `${p.name} ist dran (der Vorrat ist leer).` });
 }
 
 export function currentPlayer(state: GameState): PlayerState | null {
@@ -228,15 +265,7 @@ function assertTurn(state: GameState, pid: string, n: unknown): PlayerState {
 }
 
 function advance(state: GameState, now: number): void {
-  const t = state.turn!;
-  state.turnCounter++;
-  state.turn = {
-    n: state.turnCounter,
-    idx: (t.idx + 1) % state.players.length,
-    startedAt: now,
-    deadline: deadlineFor(state.rules, now),
-    drew: false,
-  };
+  startTurn(state, (state.turn!.idx + 1) % state.players.length, now);
 }
 
 function drawFromPool(state: GameState, p: PlayerState, k: number): number[] {
@@ -249,26 +278,11 @@ function drawFromPool(state: GameState, p: PlayerState, k: number): number[] {
   return drawn;
 }
 
-/** Registers a pass while the pool is empty; ends the round when everybody passed in a row. */
+/** Registers a turn without a tile drawn or placed; ends the round when everybody passed in a row. */
 function registerPass(state: GameState, now: number): void {
   state.passes++;
   if (state.passes >= state.players.length) endRound(state, 'blocked', null, now);
   else advance(state, now);
-}
-
-export function draw(state: GameState, pid: string, n: unknown, now: number): void {
-  const p = assertTurn(state, pid, n);
-  if (state.turn!.drew) throw new GameError('drew', 'Du hast in diesem Zug schon gezogen.');
-  state.updatedAt = now;
-  if (state.pool.length === 0) {
-    pushEvent(state, { type: 'pass', playerId: pid, at: now, count: 0, ids: [], text: `${p.name} passt (Sack leer).` });
-    registerPass(state, now);
-    return;
-  }
-  const drawn = drawFromPool(state, p, 1);
-  pushEvent(state, { type: 'draw', playerId: pid, at: now, count: 1, ids: drawn, text: `${p.name} zieht einen Stein.` });
-  if (state.rules.drawEndsTurn) advance(state, now);
-  else state.turn!.drew = true;
 }
 
 function parseTable(input: unknown, jokerCount: number): number[][] {
@@ -313,7 +327,7 @@ export function validateMove(
 ): number {
   const rules = state.rules;
   if (placed.length === 0) {
-    throw new GameError('none', 'Lege mindestens einen eigenen Stein – oder ziehe einen Stein.', true);
+    throw new GameError('none', 'Lege mindestens einen eigenen Stein – oder beende den Zug, ohne den Tisch zu verändern.', true);
   }
   for (const s of sets) {
     const c = checkSet(s, rules.allowWrap);
@@ -353,6 +367,16 @@ export interface CommitResult {
   placed: number[];
 }
 
+/** Turns untrusted layout hints into [row, col] pairs aligned with the sets (or nulls). */
+export function cleanPos(input: unknown, count: number): SetPos[] {
+  const out: SetPos[] = [];
+  for (let i = 0; i < count; i++) {
+    const v = Array.isArray(input) ? input[i] : null;
+    out.push(Array.isArray(v) && v.length === 2 && v.every((x) => Number.isInteger(x) && x >= 0 && x < 200) ? [v[0], v[1]] : null);
+  }
+  return out;
+}
+
 export function commit(
   state: GameState,
   pid: string,
@@ -360,6 +384,7 @@ export function commit(
   proposal: unknown,
   acceptPenalty: boolean,
   now: number,
+  posHint?: unknown,
 ): CommitResult {
   const p = assertTurn(state, pid, n);
   const sets = parseTable(proposal, state.rules.jokerCount);
@@ -382,10 +407,16 @@ export function commit(
   }
   state.updatedAt = now;
 
-  // After drawing (house rule „Ziehen beendet den Zug“ off) the player may simply end the turn.
-  if (placed.length === 0 && state.turn!.drew && sameTable(state.table, sets)) {
-    pushEvent(state, { type: 'done', playerId: pid, at: now, count: 0, ids: [], text: `${p.name} beendet den Zug.` });
-    advance(state, now);
+  // The tile for this turn was drawn at its start, so ending without a move is always allowed.
+  // With an empty pool nothing was drawn: then it counts as a pass (blocked game detection).
+  if (placed.length === 0 && sameTable(state.table, sets)) {
+    if (state.turn!.drawn === null) {
+      pushEvent(state, { type: 'pass', playerId: pid, at: now, count: 0, ids: [], text: `${p.name} passt.` });
+      registerPass(state, now);
+    } else {
+      pushEvent(state, { type: 'done', playerId: pid, at: now, count: 0, ids: [], text: `${p.name} beendet den Zug.` });
+      advance(state, now);
+    }
     return { penalized: false, placed: [] };
   }
 
@@ -407,7 +438,10 @@ export function commit(
 
   const placedSet = new Set(placed);
   p.rack = p.rack.filter((id) => !placedSet.has(id));
-  state.table = sets.map((s) => checkSet(s, state.rules.allowWrap).order);
+  const merged = mergeRuns(sets.map((s) => checkSet(s, state.rules.allowWrap).order), state.rules.allowWrap);
+  const pos = cleanPos(posHint, sets.length);
+  state.table = merged.sets;
+  state.tablePos = merged.from.map((i) => pos[i]);
   const firstMeld = !p.melded;
   p.melded = true;
   state.passes = 0;
@@ -426,16 +460,16 @@ function applyTimeout(state: GameState, type: 'timeout' | 'skip', now: number): 
   const p = currentPlayer(state)!;
   state.updatedAt = now;
   const label = type === 'skip' ? 'wird übersprungen' : 'Zeit abgelaufen';
-  if (state.pool.length === 0) {
+  // The table was never changed on the server, so the unfinished move is simply discarded.
+  if (state.turn!.drawn === null && state.rules.timeoutPenalty === 0) {
     pushEvent(state, { type, playerId: p.id, at: now, count: 0, ids: [], text: `${p.name}: ${label}, passt.` });
     registerPass(state, now);
     return;
   }
-  const want = (state.turn!.drew ? 0 : state.rules.timeoutDraw) + state.rules.timeoutPenalty;
-  const drawn = drawFromPool(state, p, want);
+  const drawn = drawFromPool(state, p, state.rules.timeoutPenalty);
   pushEvent(state, {
     type, playerId: p.id, at: now, count: drawn.length, ids: drawn,
-    text: drawn.length ? `${p.name}: ${label} – zieht ${drawn.length} Stein${drawn.length === 1 ? '' : 'e'}.` : `${p.name}: ${label}.`,
+    text: drawn.length ? `${p.name}: ${label} – ${drawn.length} Strafstein${drawn.length === 1 ? '' : 'e'}.` : `${p.name}: ${label}.`,
   });
   advance(state, now);
 }
@@ -485,14 +519,7 @@ export function removePlayer(
     } else if (idx < state.turn.idx) {
       state.turn.idx--;
     } else if (idx === state.turn.idx) {
-      state.turnCounter++;
-      state.turn = {
-        n: state.turnCounter,
-        idx: idx % state.players.length,
-        startedAt: now,
-        deadline: deadlineFor(state.rules, now),
-        drew: false,
-      };
+      startTurn(state, idx % state.players.length, now);
     }
     state.passes = Math.min(state.passes, state.players.length - 1);
   }
@@ -561,10 +588,18 @@ export function viewFor(state: GameState, pid: string, connected: ReadonlySet<st
       id: p.id, name: p.name, count: p.rack.length, melded: p.melded, connected: connected.has(p.id), total: p.total,
     })),
     table: state.table.map((s) => [...s]),
+    tablePos: state.table.map((_, i) => state.tablePos?.[i] ?? null),
     rack: me ? [...me.rack] : [],
     poolCount: state.pool.length,
     turn: state.turn && cur
-      ? { n: state.turn.n, playerId: cur.id, deadline: state.turn.deadline, drew: state.turn.drew, startedAt: state.turn.startedAt }
+      ? {
+          n: state.turn.n,
+          playerId: cur.id,
+          deadline: state.turn.deadline,
+          startedAt: state.turn.startedAt,
+          drawn: cur.id === pid ? state.turn.drawn : null,
+          drew: state.turn.drawn !== null,
+        }
       : null,
     round: state.round,
     result: state.result,
@@ -574,4 +609,19 @@ export function viewFor(state: GameState, pid: string, connected: ReadonlySet<st
     }),
     serverNow: now,
   };
+}
+
+/** Brings a stored state from an older version up to date (called when a room loads). */
+export function migrateState(raw: GameState): GameState {
+  const s = raw;
+  if (s.v === STATE_VERSION) return s;
+  s.rules = sanitizeRules(s.rules);
+  s.tablePos = Array.isArray(s.tablePos) ? s.tablePos : [];
+  if (s.turn) {
+    const t = s.turn as unknown as Record<string, unknown>;
+    if (typeof t.drawn !== 'number') t.drawn = null;
+    delete t.drew;
+  }
+  s.v = STATE_VERSION;
+  return s;
 }

@@ -20,7 +20,9 @@ rules        Schnappschuss der Regeln (beim Start eingefroren, während der Rund
 players[]    { id, name, rack: number[], melded, total }
 pool         verdeckte Steine (nur im Server)
 table        number[][] – Sätze auf dem Tisch
-turn         { n, idx, startedAt, deadline, drew } – n verhindert doppelte Züge
+tablePos     ([Zeile, Spalte] | null)[] – nur kosmetischer Platzhinweis je Satz (v2)
+turn         { n, idx, startedAt, deadline, drawn } – n verhindert doppelte Züge,
+             drawn = zu Zugbeginn gezogener Stein (null bei leerem Beutel)
 turnCounter, passes, round, startIdx, seq
 events[]     letzte 30 Ereignisse (Zug, Ziehen, Strafe, Zeit, Rauswurf …)
 result       Rundenergebnis mit Punkten je Spieler
@@ -33,11 +35,11 @@ Ein Stein ist nur eine Zahl: `0…103` sind Zahlensteine (`Kopie = id / 52`, `Fa
 
 ## Sicht pro Spieler (`viewFor`)
 
-Jeder Socket bekommt: eigene Bank, Tisch, Anzahl der Steine der anderen, Anzahl im Beutel, Zug, Regeln, Ereignisse. Nicht enthalten: Beutel, fremde Bänke, Tokens. Bei fremden Ereignissen (Ziehen, Strafe) werden Steinnummern geschwärzt.
+Jeder Socket bekommt: eigene Bank, Tisch mit Platzhinweisen, Anzahl der Steine der anderen, Anzahl im Beutel, Zug, Regeln, Ereignisse. Den gezogenen Stein (`turn.drawn`) sieht nur, wer am Zug ist. Nicht enthalten: Beutel, fremde Bänke, Tokens. Bei fremden Ereignissen (Ziehen, Strafe) werden Steinnummern geschwärzt.
 
 ## Im Browser (localStorage)
 
-Name, Sitzungen je Raum (`code`, `token`, `playerId`), eigene Regelprofile, Anzeige-Einstellungen, Reihenfolge der eigenen Bank. Keine personenbezogenen Daten auf dem Server außer dem frei gewählten Anzeigenamen.
+Name, Sitzungen je Raum (`code`, `token`, `playerId`), eigene Regelprofile, Anzeige-Einstellungen, Plätze der eigenen Bank (`sr.slots.CODE`: Stein → Platznummer, Lücken erlaubt). Keine personenbezogenen Daten auf dem Server außer dem frei gewählten Anzeigenamen.
 
 ## API
 
@@ -48,3 +50,9 @@ Name, Sitzungen je Raum (`code`, `token`, `playerId`), eigene Regelprofile, Anze
 | POST | `/api/rooms/:code/join` | beitreten `{ name }` |
 | GET | `/api/rooms/:code/info` | Vorschau für Einladungen |
 | GET (WS) | `/api/rooms/:code/ws?token=` | Echtzeit; Nachrichten siehe `src/shared/protocol.ts` |
+
+## Versionen und Migration
+
+`STATE_VERSION = 2` (2026-12-09). Beim Laden eines Raums ruft der Server `migrateState` auf: v1-Räume bekommen `tablePos = []`, `turn.drew` wird zu `turn.drawn = null`, entfallene Regeln werden über `sanitizeRules` entfernt. Laufende Partien spielen danach nach den v2-Regeln weiter (ab dem nächsten Zug mit Pflichtziehen).
+
+Protokoll v2: es gibt kein `draw` mehr (ein alter Client bekommt `error/unknown` mit der Bitte neu zu laden); `commit` und `draft` tragen optional `pos` (Platzhinweise, werden geprüft und gekürzt, haben keinen Einfluss auf die Regeln).

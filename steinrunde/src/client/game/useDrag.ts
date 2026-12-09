@@ -1,175 +1,286 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useRef, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
-import type { Target } from './workState.ts';
 import { motionReduced } from '../store.ts';
+import { cellAt, cellX, cellY, type Geo, type ZoneGeo } from './geometry.ts';
+import { EASE, buzz, dropHint, hasHint, setHint } from './motion.ts';
+import type { Side } from './layout.ts';
+import type { Zone } from './PosTile.tsx';
 
-export interface DragCallbacks {
-  canDrag(id: number): boolean;
-  accepts(id: number, target: Target): boolean;
-  onStart(id: number): void;
-  onDrop(id: number, target: Target | null, releasedAt: DOMRect): void;
-  onTap(id: number): void;
+export type DragSrc =
+  | { kind: 'tile'; id: number; from: Zone }
+  | { kind: 'set'; k: string; ids: number[]; grab: number };
+
+export type DropAt =
+  | { zone: 'board'; r: number; c: number; side: Side }
+  | { zone: 'rack'; slot: number; side: Side };
+
+/** Where the drop marker goes: a box over `len` cells, or a caret before/after cell c. */
+export interface Mark {
+  zone: Zone;
+  r: number;
+  c: number;
+  len: number;
+  caret: Side | null;
 }
 
-/**
- * Pointer-based drag and drop for mouse, touch and pen. While dragging, nothing in React
- * re-renders: a floating copy of the tile follows the pointer via transform, and the drop caret
- * is positioned directly. Only the drop itself updates state (then FLIP animates the landing).
- */
-export function useDrag(cb: DragCallbacks) {
-  const cbRef = useRef(cb);
-  cbRef.current = cb;
+export interface DragApi {
+  canDrag(id: number, from: Zone): boolean;
+  /** The set a long press on this table tile lifts, or null. */
+  liftSet(id: number): { k: string; ids: number[] } | null;
+  /** Marker for a drop at `at`, or null when the drop is not allowed there. */
+  preview(src: DragSrc, at: DropAt): Mark | null;
+  drop(src: DragSrc, at: DropAt): void;
+  tap(id: number, from: Zone): void;
+}
 
-  return useCallback((e: React.PointerEvent<HTMLElement>, id: number) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    const el = e.currentTarget;
+const LONG_PRESS = 380;
+let active = false;
+
+/**
+ * Pointer drag and drop for mouse, touch and pen (ADR-005). While dragging, React does not render:
+ * a floating copy follows the pointer via transform in requestAnimationFrame, the drop marker is
+ * moved directly, and all geometry is read once at drag start. Only the drop updates state; the
+ * tile then glides from the release point to its cell (enter hint).
+ */
+export function useDrag(api: DragApi, geo: Geo, rootRef: RefObject<HTMLElement | null>) {
+  const apiRef = useRef(api);
+  apiRef.current = api;
+
+  return useCallback((e: React.PointerEvent<HTMLElement>, id: number, from: Zone) => {
+    if ((e.pointerType === 'mouse' && e.button !== 0) || active) return;
+    const srcEl = e.currentTarget;
+    const touch = e.pointerType !== 'mouse';
     const pid = e.pointerId;
-    const start = { x: e.clientX, y: e.clientY };
-    const rect = el.getBoundingClientRect();
-    const off = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-    const draggable = cbRef.current.canDrag(id);
-    const calm = motionReduced();
-    let x = start.x;
-    let y = start.y;
-    let lastX = x;
-    let rot = 0;
-    let dragging = false;
+    const sx = e.clientX;
+    const sy = e.clientY;
+    let x = sx;
+    let y = sy;
+    const a = apiRef.current;
+    const canTile = a.canDrag(id, from);
+    const lift = from === 'board' ? a.liftSet(id) : null;
+    active = true;
+
+    let src: DragSrc | null = null;
+    let longTimer = 0;
     let raf = 0;
     let overlay: HTMLElement | null = null;
-    let caret: HTMLElement | null = null;
-    let zoneEl: HTMLElement | null = null;
-    let target: Target | null = null;
+    let elems: HTMLElement[] = [];
+    let items: { id: number; clone: HTMLElement; ox: number; oy: number }[] = [];
+    let grabIdx = 0;
+    let off = { x: 0, y: 0 };
+    let srcTw = 1;
+    let srcTh = 1;
+    let scale = 1;
+    let goal = 1;
+    let board: ZoneGeo | null = null;
+    let rack: ZoneGeo | null = null;
+    let boardRect: DOMRect | null = null;
+    let rackRect: DOMRect | null = null;
+    let scrollTop = 0;
+    let edgeSince = 0;
+    let at: DropAt | null = null;
+    let mark: Mark | null = null;
+    let atKey = '';
+    const calm = motionReduced();
 
-    const setZone = (z: HTMLElement | null) => {
-      if (z === zoneEl) return;
-      zoneEl?.classList.remove('drop-hover');
-      zoneEl = z;
-      zoneEl?.classList.add('drop-hover');
+    const hideMarks = () => {
+      for (const g of [geo.board, geo.rack]) if (g?.mark) g.mark.style.opacity = '0';
+    };
+
+    const showMark = (m: Mark | null) => {
+      hideMarks();
+      if (!m) return;
+      const g = m.zone === 'board' ? board : rack;
+      if (!g?.mark) return;
+      const s = g.mark.style;
+      if (m.caret) {
+        s.transform = `translate3d(${g.pad + (m.c + (m.caret === 'after' ? 1 : 0)) * g.cw - 2}px, ${cellY(g, m.r)}px, 0)`;
+        s.width = '4px';
+      } else {
+        s.transform = `translate3d(${cellX(g, m.c)}px, ${cellY(g, m.r)}px, 0)`;
+        s.width = `${(m.len - 1) * g.cw + g.tw}px`;
+      }
+      s.height = `${g.th}px`;
+      g.mark.classList.toggle('caret', !!m.caret);
+      s.opacity = '1';
     };
 
     const frame = () => {
-      if (!overlay) return;
-      const vx = x - lastX;
-      lastX = x;
-      rot += ((calm ? 0 : Math.max(-10, Math.min(10, vx * 0.9))) - rot) * 0.22;
-      overlay.style.transform = `translate3d(${x - off.x}px, ${y - off.y - 8}px, 0) rotate(${rot.toFixed(2)}deg) scale(1.12)`;
-      const hit = hitTest(x, y, id);
-      target = hit && cbRef.current.accepts(id, hit.target) ? hit.target : null;
-      setZone(target ? hit!.zone : null);
-      if (target && hit!.caret) {
-        caret!.style.opacity = '1';
-        caret!.style.transform = `translate3d(${hit!.caret.x}px, ${hit!.caret.y}px, 0)`;
-        caret!.style.height = `${hit!.caret.h}px`;
-      } else caret!.style.opacity = '0';
+      if (!overlay || !src) return;
+      scale += (goal - scale) * (calm ? 1 : 0.28);
+      const liftY = touch ? Math.min(30, srcTh * 0.45) : 0;
+      const left = x - off.x * scale;
+      const top = y - off.y * scale - liftY;
+      overlay.style.transform = `translate3d(${left}px, ${top}px, 0) scale(${scale.toFixed(3)})`;
+
+      // hit point: centre of the grabbed tile as it is drawn
+      const gi = items[grabIdx];
+      const hx = left + (gi.ox + srcTw / 2) * scale;
+      const hy = top + (gi.oy + srcTh / 2) * scale;
+
+      let next: DropAt | null = null;
+      const bh = board && boardRect ? cellAt(board, boardRect, scrollTop, hx, hy) : null;
+      if (bh) {
+        next = src.kind === 'set'
+          ? { zone: 'board', r: bh.r, c: bh.c - src.grab, side: 'before' }
+          : { zone: 'board', r: bh.r, c: bh.c, side: bh.frac < 0.5 ? 'before' : 'after' };
+      } else {
+        const rh = rack && rackRect ? cellAt(rack, rackRect, 0, hx, hy) : null;
+        if (rh && rack) next = { zone: 'rack', slot: rh.r * rack.cols + rh.c, side: rh.frac < 0.5 ? 'before' : 'after' };
+      }
+      const key = next ? JSON.stringify(next) : '';
+      if (key !== atKey) {
+        atKey = key;
+        at = next;
+        mark = next ? apiRef.current.preview(src, next) : null;
+        showMark(mark);
+        if (next) goal = (next.zone === 'board' ? board!.tw : rack!.tw) / srcTw;
+      }
+
+      // auto-scroll the table when the tile rests near its upper or lower edge
+      if (board && boardRect && hx > boardRect.left && hx < boardRect.right) {
+        const dir = hy < boardRect.top + 34 && hy > boardRect.top - 10 ? -1 : hy > boardRect.bottom - 34 && hy < boardRect.bottom ? 1 : 0;
+        if (dir === 0) edgeSince = 0;
+        else if (!edgeSince) edgeSince = performance.now();
+        else if (performance.now() - edgeSince > 250) {
+          board.el.scrollTop += dir * 9;
+          const st = board.el.scrollTop;
+          if (st !== scrollTop) {
+            scrollTop = st;
+            atKey = '';
+          }
+        }
+      }
       raf = requestAnimationFrame(frame);
     };
 
-    const begin = () => {
-      dragging = true;
-      overlay = el.cloneNode(true) as HTMLElement;
-      overlay.removeAttribute('data-tid');
-      overlay.removeAttribute('id');
-      overlay.classList.add('tile-flying');
-      overlay.classList.remove('selected', 'lifted');
+    const begin = (s: DragSrc) => {
+      src = s;
+      const root = rootRef.current;
+      elems = s.kind === 'tile'
+        ? [srcEl]
+        : s.ids.map((tid) => root?.querySelector<HTMLElement>(`[data-zone="board"][data-tid="${tid}"]`)).filter((el): el is HTMLElement => !!el);
+      if (!elems.length) {
+        src = null;
+        return end(false);
+      }
+      const ids = s.kind === 'tile' ? [s.id] : s.ids;
+      const rects = elems.map((el) => el.getBoundingClientRect());
+      const box = {
+        left: Math.min(...rects.map((r) => r.left)),
+        top: Math.min(...rects.map((r) => r.top)),
+        right: Math.max(...rects.map((r) => r.right)),
+        bottom: Math.max(...rects.map((r) => r.bottom)),
+      };
+      srcTw = rects[0].width;
+      srcTh = rects[0].height;
+      overlay = document.createElement('div');
+      overlay.className = `drag-overlay${s.kind === 'set' ? ' is-set' : ''}`;
       Object.assign(overlay.style, {
-        position: 'fixed', left: '0', top: '0', margin: '0', width: `${rect.width}px`, height: `${rect.height}px`,
-        zIndex: '1000', pointerEvents: 'none',
-        transform: `translate3d(${rect.left}px, ${rect.top}px, 0)`,
+        width: `${box.right - box.left}px`,
+        height: `${box.bottom - box.top}px`,
+        transform: `translate3d(${box.left}px, ${box.top}px, 0)`,
       });
+      overlay.style.setProperty('--tw', `${srcTw}px`);
+      overlay.style.setProperty('--th', `${srcTh}px`);
+      items = elems.map((el, i) => {
+        const clone = el.cloneNode(true) as HTMLElement;
+        for (const attr of ['data-tid', 'data-zone', 'tabindex', 'role', 'aria-pressed', 'aria-label']) clone.removeAttribute(attr);
+        clone.classList.remove('selected', 'can-drag', 'drawn');
+        const ox = rects[i].left - box.left;
+        const oy = rects[i].top - box.top;
+        clone.style.transform = `translate3d(${ox}px, ${oy}px, 0)`;
+        overlay!.appendChild(clone);
+        return { id: ids[i], clone, ox, oy };
+      });
+      grabIdx = s.kind === 'set' ? Math.max(0, s.grab) : 0;
+      off = { x: sx - box.left, y: sy - box.top };
       document.body.appendChild(overlay);
-      caret = document.createElement('div');
-      caret.className = 'drop-caret';
-      document.body.appendChild(caret);
+      for (const el of elems) el.classList.add('ghost');
+      board = geo.board;
+      rack = geo.rack;
+      boardRect = board?.el.getBoundingClientRect() ?? null;
+      rackRect = rack?.el.getBoundingClientRect() ?? null;
+      scrollTop = board?.el.scrollTop ?? 0;
+      root?.classList.add('is-dragging', s.kind === 'set' ? 'drag-set' : 'drag-tile');
       document.body.classList.add('is-dragging');
-      cbRef.current.onStart(id);
-      navigator.vibrate?.(8);
+      if (s.kind === 'set') buzz(10);
       raf = requestAnimationFrame(frame);
     };
 
-    const move = (ev: PointerEvent) => {
+    const restore = () => {
+      for (const el of elems) el.classList.remove('ghost');
+      overlay?.remove();
+      overlay = null;
+    };
+
+    function end(commit: boolean) {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('keydown', onKey);
+      clearTimeout(longTimer);
+      cancelAnimationFrame(raf);
+      active = false;
+      if (!src) return;
+      hideMarks();
+      geo.dragEndedAt = performance.now();
+      rootRef.current?.classList.remove('is-dragging', 'drag-set', 'drag-tile');
+      document.body.classList.remove('is-dragging');
+      const s = src;
+      const target = commit && at && mark ? at : null;
+      const ids = items.map((it) => it.id);
+      if (target) {
+        items.forEach((it) => setHint(it.id, it.clone.getBoundingClientRect()));
+        flushSync(() => apiRef.current.drop(s, target));
+      }
+      const moved = target !== null && ids.some((tid) => !hasHint(tid));
+      ids.forEach(dropHint);
+      if (moved || calm || !overlay || !elems[0]?.isConnected) return restore();
+      // nothing changed: the copy flies back to where the tile still is
+      const r0 = elems[0].getBoundingClientRect();
+      const s1 = r0.width / srcTw;
+      const back = `translate3d(${r0.left - items[0].ox * s1}px, ${r0.top - items[0].oy * s1}px, 0) scale(${s1.toFixed(3)})`;
+      const anim = overlay.animate([{ transform: overlay.style.transform }, { transform: back }], { duration: 170, easing: EASE, fill: 'forwards' });
+      anim.onfinish = restore;
+      anim.oncancel = restore;
+    }
+
+    function onMove(ev: PointerEvent) {
       if (ev.pointerId !== pid) return;
       x = ev.clientX;
       y = ev.clientY;
-      if (!dragging) {
-        if (!draggable || Math.hypot(x - start.x, y - start.y) < 6) return;
-        begin();
+      if (!src && Math.hypot(x - sx, y - sy) > (touch ? 8 : 5)) {
+        clearTimeout(longTimer);
+        if (canTile) begin({ kind: 'tile', id, from });
+        else end(false);
       }
-      ev.preventDefault();
-    };
-
-    const finish = (ev: PointerEvent) => {
+      if (src && ev.cancelable) ev.preventDefault();
+    }
+    function onUp(ev: PointerEvent) {
       if (ev.pointerId !== pid) return;
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', finish);
-      window.removeEventListener('pointercancel', finish);
-      if (!dragging) {
-        if (ev.type === 'pointerup') cbRef.current.onTap(id);
+      if (!src) {
+        end(false);
+        apiRef.current.tap(id, from);
         return;
       }
-      cancelAnimationFrame(raf);
-      frame();
-      cancelAnimationFrame(raf);
-      const released = overlay!.getBoundingClientRect();
-      const drop = ev.type === 'pointercancel' ? null : target;
-      setZone(null);
-      flushSync(() => cbRef.current.onDrop(id, drop, released));
-      overlay!.remove();
-      caret!.remove();
-      document.body.classList.remove('is-dragging');
-    };
-
-    window.addEventListener('pointermove', move, { passive: false });
-    window.addEventListener('pointerup', finish);
-    window.addEventListener('pointercancel', finish);
-  }, []);
-}
-
-interface Hit {
-  target: Target;
-  zone: HTMLElement;
-  caret: { x: number; y: number; h: number } | null;
-}
-
-/** Finds the drop zone under the pointer and the insertion index among its tiles. */
-function hitTest(x: number, y: number, dragId: number): Hit | null {
-  const el = document.elementFromPoint(x, y) as HTMLElement | null;
-  const zone = el?.closest<HTMLElement>('[data-drop]');
-  if (!zone) return null;
-  const type = zone.dataset.drop;
-  if (type === 'new') {
-    return { target: { zone: 'new' }, zone, caret: null };
-  }
-  const tiles = [...zone.querySelectorAll<HTMLElement>('[data-tid]')].filter((t) => Number(t.dataset.tid) !== dragId);
-  const rects = tiles.map((t) => t.getBoundingClientRect());
-  let index = rects.length;
-  let caret: Hit['caret'] = null;
-  if (rects.length === 0) {
-    const zr = zone.getBoundingClientRect();
-    caret = { x: zr.left + 8, y: zr.top + 6, h: Math.max(24, zr.height - 12) };
-    index = 0;
-  } else {
-    // rows: tiles whose vertical extent contains y; otherwise the nearest row
-    let rowTop = rects[0].top;
-    let best = Infinity;
-    for (const r of rects) {
-      const d = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
-      if (d < best) {
-        best = d;
-        rowTop = r.top;
-      }
+      end(true);
     }
-    const inRow = rects.map((r, i) => ({ r, i })).filter(({ r }) => Math.abs(r.top - rowTop) < r.height / 2);
-    const after = inRow.find(({ r }) => x < r.left + r.width / 2);
-    if (after) {
-      index = after.i;
-      caret = { x: after.r.left - 3, y: after.r.top, h: after.r.height };
-    } else {
-      const last = inRow[inRow.length - 1];
-      index = last.i + 1;
-      caret = { x: last.r.right + 1, y: last.r.top, h: last.r.height };
+    function onCancel(ev: PointerEvent) {
+      if (ev.pointerId === pid) end(false);
     }
-  }
-  if (type === 'rack') return { target: { zone: 'rack', index }, zone, caret };
-  if (type === 'set') return { target: { zone: 'set', key: zone.dataset.key!, index }, zone, caret };
-  return null;
+    function onKey(ev: KeyboardEvent) {
+      if (ev.key === 'Escape') end(false);
+    }
+
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('keydown', onKey);
+    if (lift) {
+      longTimer = window.setTimeout(() => {
+        if (!src) begin({ kind: 'set', k: lift.k, ids: lift.ids, grab: lift.ids.indexOf(id) });
+      }, LONG_PRESS);
+    }
+  }, [geo, rootRef]);
 }

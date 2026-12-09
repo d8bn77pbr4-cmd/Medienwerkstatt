@@ -1,4 +1,5 @@
 import { DEFAULT_RULES, sanitizeRules, type Rules } from '../shared/settings.ts';
+import { slotsFromRecord, slotsToRecord, type Slots } from './game/rack.ts';
 
 const K = {
   name: 'sr.name',
@@ -7,6 +8,7 @@ const K = {
   prefs: 'sr.prefs',
   lastProfile: 'sr.lastProfile',
   rack: (code: string) => `sr.rack.${code}`,
+  slots: (code: string) => `sr.slots.${code}`,
 };
 
 function read<T>(key: string, fallback: T): T {
@@ -61,6 +63,7 @@ export function dropSession(code: string): void {
   write(K.sessions, all);
   try {
     localStorage.removeItem(K.rack(code));
+    localStorage.removeItem(K.slots(code));
   } catch {
     /* ignore */
   }
@@ -80,11 +83,11 @@ export const BUILTIN_PROFILES: Profile[] = [
   { id: 'klassisch', name: 'Klassisch', builtin: true, updatedAt: 0, rules: { ...DEFAULT_RULES } },
   {
     id: 'zeitlimit', name: 'Mit Zeitlimit (1 Minute)', builtin: true, updatedAt: 0,
-    rules: { ...DEFAULT_RULES, turnSeconds: 60, timeoutDraw: 1 },
+    rules: { ...DEFAULT_RULES, turnSeconds: 60 },
   },
   {
     id: 'locker', name: 'Locker – ohne Mindestauslage', builtin: true, updatedAt: 0,
-    rules: { ...DEFAULT_RULES, firstMeldMin: 0, drawEndsTurn: false },
+    rules: { ...DEFAULT_RULES, firstMeldMin: 0 },
   },
   {
     id: 'streng', name: 'Streng – mit Strafsteinen', builtin: true, updatedAt: 0,
@@ -159,7 +162,7 @@ export function motionReduced(): boolean {
   return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
 }
 
-/* ---------- rack order per room ---------- */
+/* ---------- rack arrangement per room (tile id → slot, gaps allowed) ---------- */
 
-export const getRackOrder = (code: string): number[] => read<number[]>(K.rack(code), []);
-export const saveRackOrder = (code: string, ids: number[]): void => write(K.rack(code), ids);
+export const getRackSlots = (code: string): Slots | null => slotsFromRecord(read<Record<string, number> | null>(K.slots(code), null));
+export const saveRackSlots = (code: string, slots: Slots): void => write(K.slots(code), slotsToRecord(slots));

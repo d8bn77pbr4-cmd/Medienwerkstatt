@@ -22,48 +22,26 @@ export function tileLabel(id: number): string {
   return f.joker ? 'Joker' : `${COLOR_NAMES[f.color]} ${f.value}`;
 }
 
-export interface TileProps {
-  id: number;
-  /** Mark the tile for FLIP tracking (only tiles on the board and rack). */
-  track?: boolean;
-  className?: string;
-  selected?: boolean;
-  fresh?: boolean;
-  lifted?: boolean;
-  draggable?: boolean;
-  small?: boolean;
-  onPointerDown?: (e: React.PointerEvent<HTMLElement>, id: number) => void;
-  onKey?: (e: React.KeyboardEvent<HTMLElement>, id: number) => void;
+/** Inner face of a tile (number or joker motif). */
+export function TileFace({ id }: { id: number }) {
+  const f = face(id);
+  return (
+    <span className="face">
+      {f.joker ? <JokerMark /> : <span className={`num${f.value === 6 || f.value === 9 ? ' underline' : ''}`}>{f.value}</span>}
+    </span>
+  );
 }
 
-export const Tile = memo(function Tile(p: TileProps) {
-  const f = face(p.id);
-  const cls = [
-    'tile',
-    `c${f.color}`,
-    f.joker ? 'joker' : '',
-    p.small ? 'small' : '',
-    p.selected ? 'selected' : '',
-    p.fresh ? 'fresh' : '',
-    p.lifted ? 'lifted' : '',
-    p.draggable ? 'can-drag' : '',
-    p.className ?? '',
-  ].filter(Boolean).join(' ');
-  const interactive = !!(p.onPointerDown || p.onKey);
+export function tileClass(id: number, extra: string): string {
+  const f = face(id);
+  return `tile c${f.color}${f.joker ? ' joker' : ''}${extra}`;
+}
+
+/** Static tile (result table, previews, rules editor). Game tiles use PosTile. */
+export const Tile = memo(function Tile({ id, small, className }: { id: number; small?: boolean; className?: string }) {
   return (
-    <div
-      className={cls}
-      data-tid={p.track ? p.id : undefined}
-      role={interactive ? 'button' : 'img'}
-      tabIndex={interactive ? 0 : undefined}
-      aria-label={tileLabel(p.id)}
-      aria-pressed={interactive ? !!p.selected : undefined}
-      onPointerDown={p.onPointerDown ? (e) => p.onPointerDown!(e, p.id) : undefined}
-      onKeyDown={p.onKey ? (e) => p.onKey!(e, p.id) : undefined}
-    >
-      <span className="face">
-        {f.joker ? <JokerMark /> : <span className={`num${f.value === 6 || f.value === 9 ? ' underline' : ''}`}>{f.value}</span>}
-      </span>
+    <div className={tileClass(id, `${small ? ' small' : ''}${className ? ` ${className}` : ''}`)} role="img" aria-label={tileLabel(id)}>
+      <TileFace id={id} />
     </div>
   );
 });

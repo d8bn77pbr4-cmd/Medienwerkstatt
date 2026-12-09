@@ -21,6 +21,7 @@ export function RoomScreen({ code }: { code: string }) {
   const conn = useRef<RoomConnection | null>(null);
   const viewRef = useRef<View | null>(null);
   const draftRef = useRef<Draft | null>(null);
+  const draftFrame = useRef(0);
 
   useEffect(() => {
     if (session) return;
@@ -52,20 +53,28 @@ export function RoomScreen({ code }: { code: string }) {
           if (prev) {
             const lastSeq = prev.events[prev.events.length - 1]?.seq ?? 0;
             const commitEv = m.view.events.find((e) => e.seq > lastSeq && e.type === 'commit');
-            prepareSpawns(shownTable(prev, draftRef.current), prev.rack, shownTable(m.view, keep), m.view.rack, commitEv?.playerId ?? prev.turn?.playerId ?? null);
+            prepareSpawns(shownTable(prev, draftRef.current).table, prev.rack, shownTable(m.view, keep).table, m.view.rack, commitEv?.playerId ?? prev.turn?.playerId ?? null);
           }
           viewRef.current = m.view;
           draftRef.current = keep;
+          cancelAnimationFrame(draftFrame.current);
+          draftFrame.current = 0;
           setView(m.view);
           setDraft(keep);
           setClockOffset(m.view.serverNow - Date.now());
         } else if (m.t === 'draft') {
           const prev = viewRef.current;
           if (!prev || prev.turn?.n !== m.n || m.by === prev.you) return;
-          const d: Draft = { n: m.n, table: m.table, by: m.by };
-          prepareSpawns(shownTable(prev, draftRef.current), prev.rack, d.table, prev.rack, m.by);
+          const d: Draft = { n: m.n, table: m.table, pos: m.pos ?? [], by: m.by };
+          prepareSpawns(shownTable(prev, draftRef.current).table, prev.rack, d.table, prev.rack, m.by);
           draftRef.current = d;
-          setDraft(d);
+          // at most one render per frame, however fast drafts arrive
+          if (!draftFrame.current) {
+            draftFrame.current = requestAnimationFrame(() => {
+              draftFrame.current = 0;
+              setDraft(draftRef.current);
+            });
+          }
         } else if (m.t === 'error') {
           push(m.message, 'error');
           setErrorSeq((x) => x + 1);

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { NUMBERED_TILES, seededRng, tileId } from './tiles.ts';
 import {
-  addPlayer, commit, createRoom, draw, GameError, removePlayer, setRules, skipTurn, startRound, timeout, viewFor,
+  addPlayer, commit, createRoom, GameError, migrateState, removePlayer, setRules, skipTurn, startRound, timeout, viewFor,
   type GameState,
 } from './game.ts';
 
@@ -29,6 +29,8 @@ function setup(s: GameState, racks: number[][], table: number[][] = [], pool?: n
 }
 
 const n = (s: GameState) => s.turn!.n;
+/** „ICH BIN FERTIG“ without changing the table. */
+const end = (s: GameState, pid: string) => commit(s, pid, n(s), s.table, false, NOW);
 
 function expectError(fn: () => unknown, code: string) {
   assert.throws(fn, (e: unknown) => e instanceof GameError && e.code === code);
@@ -39,8 +41,10 @@ test('deal: 14 tiles each, the rest in the pool, nobody sees other racks', () =>
   addPlayer(s, { id: 'p1', name: 'Ben' }, NOW);
   addPlayer(s, { id: 'p2', name: 'Cem' }, NOW);
   startRound(s, 'p0', seededRng(3), NOW);
-  assert.ok(s.players.every((p) => p.rack.length === 14));
-  assert.equal(s.pool.length, 106 - 42);
+  const starter = s.turn!.idx;
+  assert.deepEqual(s.players.map((p) => p.rack.length), s.players.map((_, i) => (i === starter ? 15 : 14)), 'the starter already drew');
+  assert.equal(s.pool.length, 106 - 43);
+  assert.ok(s.players[starter].rack.includes(s.turn!.drawn!));
   const all = [...s.pool, ...s.players.flatMap((p) => p.rack)].sort((a, b) => a - b);
   assert.deepEqual(all, Array.from({ length: 106 }, (_, i) => i));
 
@@ -49,8 +53,13 @@ test('deal: 14 tiles each, the rest in the pool, nobody sees other racks', () =>
   const json = JSON.stringify(v);
   assert.ok(!json.includes('"pool"'));
   for (const id of s.players[0].rack) assert.ok(!v.rack.includes(id));
-  assert.deepEqual(v.players.map((p) => p.count), [14, 14, 14]);
-  assert.equal(v.poolCount, 106 - 42);
+  assert.equal(v.players.reduce((a, p) => a + p.count, 0), 43);
+  assert.equal(v.poolCount, 106 - 43);
+  const mine = viewFor(s, s.players[starter].id, new Set(), NOW);
+  assert.equal(mine.turn!.drawn, s.turn!.drawn, 'only the drawing player sees the tile');
+  const other = viewFor(s, s.players[(starter + 1) % 3].id, new Set(), NOW);
+  assert.equal(other.turn!.drawn, null);
+  assert.equal(other.turn!.drew, true);
 });
 
 test('only the host starts; at least 2 players; nobody joins a running game', () => {
@@ -64,22 +73,40 @@ test('only the host starts; at least 2 players; nobody joins a running game', ()
   expectError(() => setRules(s, 'p0', {}, NOW), 'playing');
 });
 
-test('draw ends the turn and moves exactly one tile', () => {
+test('every turn starts with exactly one drawn tile; ending a turn draws nothing', () => {
   const s = game();
-  const before = s.pool.length;
-  draw(s, 'p0', n(s), NOW);
-  assert.equal(s.players[0].rack.length, 15);
-  assert.equal(s.pool.length, before - 1);
-  assert.equal(s.players[s.turn!.idx].id, 'p1');
+  setup(s, [[t(K, 1), t(K, 2)], [t(K, 5)]]);
+  const pool = s.pool.length;
+  end(s, 'p0');
+  assert.deepEqual(s.players[0].rack, [t(K, 1), t(K, 2)], 'no draw after the move');
+  assert.equal(s.players[1].rack.length, 2, 'next player drew at turn start');
+  assert.equal(s.players[1].rack[1], s.turn!.drawn);
+  assert.equal(s.pool.length, pool - 1);
+  end(s, 'p1');
+  assert.equal(s.players[0].rack.length, 3);
+  assert.equal(s.players[1].rack.length, 2);
+  assert.equal(s.pool.length, pool - 2);
 });
 
 test('wrong player and stale turn numbers are refused (no double moves)', () => {
   const s = game();
   const turn = n(s);
-  expectError(() => draw(s, 'p1', turn, NOW), 'turn');
-  draw(s, 'p0', turn, NOW);
-  expectError(() => draw(s, 'p0', turn, NOW), 'turn');
-  expectError(() => draw(s, 'p1', turn, NOW), 'stale');
+  expectError(() => commit(s, 'p1', turn, s.table, false, NOW), 'turn');
+  commit(s, 'p0', turn, s.table, false, NOW);
+  expectError(() => commit(s, 'p0', turn, s.table, false, NOW), 'turn');
+  expectError(() => commit(s, 'p1', turn, s.table, false, NOW), 'stale');
+  assert.equal(s.players[1].rack.filter((id) => id === s.turn!.drawn).length, 1);
+});
+
+test('a refused move keeps the drawn tile with the player and draws nothing extra', () => {
+  const s = game();
+  setup(s, [[t(K, 1), t(K, 2), t(R, 9)], [t(K, 5)]]);
+  s.turn!.drawn = t(R, 9);
+  const pool = s.pool.length;
+  expectError(() => commit(s, 'p0', n(s), [[t(K, 1), t(K, 2), t(R, 9)]], false, NOW), 'invalid');
+  assert.deepEqual(s.players[0].rack, [t(K, 1), t(K, 2), t(R, 9)]);
+  assert.equal(s.pool.length, pool);
+  assert.equal(s.players[s.turn!.idx].id, 'p0', 'still my turn');
 });
 
 test('first meld needs 30 points from own tiles', () => {
@@ -148,29 +175,25 @@ test('invalid move with penalty rule: player draws penalty tiles and the table s
   const r = commit(s, 'p0', n(s), [[t(K, 1), t(K, 2), t(K, 3)]], true, NOW);
   assert.equal(r.penalized, true);
   assert.equal(s.players[0].rack.length, 6);
-  assert.equal(s.pool.length, pool - 3);
+  assert.equal(s.pool.length, pool - 3 - 1, '3 penalty tiles, then the next player draws');
   assert.deepEqual(s.table, []);
   assert.equal(s.players[s.turn!.idx].id, 'p1');
 });
 
-test('draw does not end the turn when the house rule says so', () => {
-  const s = game(2, { drawEndsTurn: false, firstMeldMin: 0 });
-  setup(s, [[t(K, 1), t(K, 2)], [t(K, 5)]]);
-  draw(s, 'p0', n(s), NOW);
-  assert.equal(s.players[s.turn!.idx].id, 'p0');
-  expectError(() => draw(s, 'p0', n(s), NOW), 'drew');
-  commit(s, 'p0', n(s), [], false, NOW); // just end the turn
-  assert.equal(s.players[s.turn!.idx].id, 'p1');
-});
-
-test('timeout draws tiles (plus penalty) and passes the turn; stale alarms do nothing', () => {
+test('timeout discards the unfinished move, adds only penalty tiles; stale alarms do nothing', () => {
   const s = game(2, { turnSeconds: 60, timeoutPenalty: 2 });
+  setup(s, [[t(K, 1), t(K, 2)], [t(K, 5)]]);
   const turn = n(s);
   assert.equal(s.turn!.deadline, NOW + 60_000);
   assert.equal(timeout(s, turn, NOW + 30_000), false, 'too early');
   assert.equal(timeout(s, turn, NOW + 60_000), true);
-  assert.equal(s.players[0].rack.length, 14 + 3);
+  assert.equal(s.players[0].rack.length, 2 + 2);
+  assert.equal(s.players[1].rack.length, 2, 'next player drew');
   assert.equal(timeout(s, turn, NOW + 120_000), false, 'old turn');
+  const s2 = game(2, { turnSeconds: 60 });
+  setup(s2, [[t(K, 1), t(K, 2)], [t(K, 5)]]);
+  timeout(s2, n(s2), NOW + 60_000);
+  assert.equal(s2.players[0].rack.length, 2, 'without penalty rule no tile');
 });
 
 test('host may skip only offline players', () => {
@@ -198,11 +221,14 @@ test('round end by empty rack: winner gets the others’ points, jokers count 30
   assert.equal(s.players[0].total, 45);
 });
 
-test('empty pool: draws become passes, a full round of passes ends the game', () => {
+test('empty pool: no draw at turn start, ending without a move is a pass; all pass → round ends', () => {
   const s = game(2);
   setup(s, [[t(K, 5), t(K, 6)], [t(R, 1)]], [], []);
-  draw(s, 'p0', n(s), NOW);
-  draw(s, 'p1', n(s), NOW);
+  s.turn!.drawn = null;
+  end(s, 'p0');
+  assert.equal(s.turn!.drawn, null);
+  assert.equal(s.players[1].rack.length, 1);
+  end(s, 'p1');
   assert.equal(s.phase, 'ended');
   assert.equal(s.result!.reason, 'blocked');
   assert.equal(s.result!.winnerId, 'p1');
@@ -212,9 +238,10 @@ test('empty pool: draws become passes, a full round of passes ends the game', ()
 test('kick during a game returns the rack to the pool and keeps turn order', () => {
   const s = game(3);
   const pool = s.pool.length;
+  const back = s.players[1].rack.length;
   removePlayer(s, 'p0', 'p1', seededRng(1), NOW);
   assert.equal(s.players.length, 2);
-  assert.equal(s.pool.length, pool + 14);
+  assert.equal(s.pool.length, pool + back);
   assert.equal(s.players[s.turn!.idx].id, 'p0');
   expectError(() => removePlayer(s, 'p2', 'p0', seededRng(1), NOW), 'host');
   removePlayer(s, 'p2', 'p2', seededRng(1), NOW);
@@ -231,9 +258,10 @@ test('host leaving hands the room to the next player', () => {
 
 test('other players see that someone drew, but not which tile', () => {
   const s = game();
-  draw(s, 'p0', n(s), NOW);
-  const mine = viewFor(s, 'p0', new Set(), NOW).events.at(-1)!;
-  const theirs = viewFor(s, 'p1', new Set(), NOW).events.at(-1)!;
+  end(s, 'p0');
+  const mine = viewFor(s, 'p1', new Set(), NOW).events.at(-1)!;
+  const theirs = viewFor(s, 'p0', new Set(), NOW).events.at(-1)!;
+  assert.equal(mine.type, 'draw');
   assert.equal(mine.ids.length, 1);
   assert.equal(theirs.ids.length, 0);
   assert.equal(theirs.count, 1);
@@ -246,4 +274,36 @@ test('wrap rule snapshot: wrap runs only count when the running game allows it',
   const s2 = game(2, { firstMeldMin: 0 });
   setup(s2, [[t(O, 12), t(O, 13), t(O, 1), t(K, 4)], [t(K, 5)]]);
   expectError(() => commit(s2, 'p0', n(s2), [[t(O, 12), t(O, 13), t(O, 1)]], false, NOW), 'invalid');
+});
+
+test('continuing runs are merged after a valid move, also next to an untouched first-meld set', () => {
+  const s = game(2, { firstMeldMin: 0 });
+  setup(s, [[t(B, 6), t(B, 7), t(B, 8), t(K, 1)], [t(K, 5)]], [[t(B, 3), t(B, 4), t(B, 5)]]);
+  commit(s, 'p0', n(s), [[t(B, 3), t(B, 4), t(B, 5)], [t(B, 6), t(B, 7), t(B, 8)]], false, NOW, [[0, 0], [2, 4]]);
+  assert.deepEqual(s.table, [[t(B, 3), t(B, 4), t(B, 5), t(B, 6), t(B, 7), t(B, 8)]]);
+  assert.deepEqual(s.tablePos, [[0, 0]]);
+
+  const s2 = game();
+  setup(s2, [[t(R, 4), t(R, 5), t(R, 6), t(R, 7), t(R, 8), t(R, 9), t(K, 1)], [t(K, 5)]], [[t(R, 1), t(R, 2), t(R, 3)]]);
+  commit(s2, 'p0', n(s2), [[t(R, 1), t(R, 2), t(R, 3)], [t(R, 4), t(R, 5), t(R, 6), t(R, 7), t(R, 8), t(R, 9)]], false, NOW, [[0, 0], 'x']);
+  assert.equal(s2.players[0].melded, true, 'first meld of 39 points with an untouched old set');
+  assert.equal(s2.table.length, 1);
+  assert.equal(s2.table[0].length, 9);
+});
+
+test('old saved rooms are migrated to the new turn format', () => {
+  const s = game();
+  const old = JSON.parse(JSON.stringify(s));
+  old.v = 1;
+  delete old.tablePos;
+  old.turn.drew = false;
+  delete old.turn.drawn;
+  old.rules.drawEndsTurn = true;
+  old.rules.timeoutDraw = 1;
+  const m = migrateState(old);
+  assert.equal(m.v, 2);
+  assert.equal(m.turn!.drawn, null);
+  assert.ok(!('drew' in m.turn!));
+  assert.ok(!('drawEndsTurn' in m.rules));
+  assert.deepEqual(m.tablePos, []);
 });
