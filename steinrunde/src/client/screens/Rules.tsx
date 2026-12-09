@@ -114,6 +114,7 @@ export function RuleEditor({ id }: { id: string }) {
         </div>
         <Toggle label="Schrittweise rückgängig" hint="Den ganzen Zug zurücksetzen geht immer." checked={rules.allowUndo} onChange={(v) => set('allowUndo', v)} />
         <Toggle label="Reihen über 13 hinaus" hint="Erlaubt 12-13-1 oder 13-1-2. Jede Zahl höchstens einmal, also höchstens 13 Steine." checked={rules.allowWrap} onChange={(v) => set('allowWrap', v)} />
+        <Toggle label="Joker streng tauschen" hint="Ein vom Tisch befreiter Joker darf nur mit mindestens zwei eigenen Steinen in einen neuen Satz." checked={rules.jokerStrict} onChange={(v) => set('jokerStrict', v)} />
         <Field label="Eigene Hausregeln (Notiz für alle)" hint={`${rules.note.length}/${NOTE_MAX} Zeichen`}>
           <textarea className="input" rows={3} maxLength={NOTE_MAX} value={rules.note} onChange={(e) => set('note', e.target.value)} placeholder="z. B. Wer verliert, mischt die nächste Runde." />
         </Field>

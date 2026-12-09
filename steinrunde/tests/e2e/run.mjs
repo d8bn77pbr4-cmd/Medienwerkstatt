@@ -34,5 +34,6 @@ if (!up) {
 let failed = node('tests/e2e/protocol.mjs', [base]);
 failed ||= node('tests/e2e/browser.mjs', [base]);
 failed ||= node('tests/e2e/browser.mjs', [base, '--starter', '1']);
+failed ||= node('tests/e2e/v3.mjs', [base]);
 stop();
 process.exit(failed ? 1 : 0);

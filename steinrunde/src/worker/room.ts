@@ -134,6 +134,8 @@ export class Room extends DurableObject<Env> {
           return this.handleInfo();
         case '/ws':
           return await this.handleSocket(request, url);
+        case '/test':
+          return await this.handleTest(request);
         default:
           return json({ error: 'not_found' }, 404);
       }
@@ -167,6 +169,37 @@ export class Room extends DurableObject<Env> {
     }
     await this.save();
     return json({ code, playerId: pid, token });
+  }
+
+  /**
+   * Local end-to-end tests only (TEST_HOOKS=1): sets table, racks, first-meld flags and whose turn it
+   * is, so table scenarios (many sets, joker swaps) can be tested without playing them.
+   */
+  private async handleTest(request: Request): Promise<Response> {
+    const g = this.game;
+    if (this.env.TEST_HOOKS !== '1' || !g || g.phase !== 'playing' || !g.turn) return json({ error: 'not_found' }, 404);
+    const body = await this.readBody(request);
+    const ids = (v: unknown): number[] => (Array.isArray(v) ? v.filter((x): x is number => Number.isInteger(x)) : []);
+    const table = Array.isArray(body.table) ? body.table.map(ids) : g.table;
+    const racks = Array.isArray(body.racks) ? body.racks.map(ids) : g.players.map((p) => p.rack);
+    const used = new Set([...table.flat(), ...racks.flat()]);
+    const all = [...g.pool, ...g.table.flat(), ...g.players.flatMap((p) => p.rack)];
+    g.table = table;
+    g.tablePos = table.map(() => null);
+    g.players.forEach((p, i) => {
+      if (racks[i]) p.rack = racks[i];
+      if (Array.isArray(body.melded) && typeof body.melded[i] === 'boolean') p.melded = body.melded[i];
+    });
+    g.pool = all.filter((id) => !used.has(id));
+    if (typeof body.turn === 'number' && g.players[body.turn]) {
+      g.turn.idx = body.turn;
+      g.turn.n = ++g.turnCounter;
+      g.turn.drawn = null;
+      g.turn.startedAt = Date.now() - 10_000;
+    }
+    await this.save();
+    this.broadcast();
+    return json({ ok: true });
   }
 
   private async handleJoin(request: Request): Promise<Response> {

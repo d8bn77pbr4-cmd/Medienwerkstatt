@@ -167,6 +167,26 @@ test('joker can be swapped out and must be used again in the same turn', () => {
   assert.equal(s.players[0].rack.length, 0);
 });
 
+test('house rule „streng“: a freed joker needs a new set with two own tiles', () => {
+  const s = game(2, { jokerStrict: true });
+  s.players[0].melded = true;
+  const withJoker = [t(R, 4), J1, t(R, 6)];
+  setup(s, [[t(R, 5), t(K, 8), t(B, 8), t(R, 9)], [t(K, 5)]], [withJoker, [t(K, 9), t(B, 9), t(O, 9)]]);
+  // joker added to a set from the table with only one own tile: refused
+  expectError(() => commit(s, 'p0', n(s), [[t(R, 4), t(R, 5), t(R, 6)], [t(K, 9), t(B, 9), t(O, 9), J1, t(R, 9)].slice(0, 4)], false, NOW), 'joker-strict');
+  // joker with two own tiles in a new set: fine
+  commit(s, 'p0', n(s), [[t(R, 4), t(R, 5), t(R, 6)], [t(K, 8), t(B, 8), J1], [t(K, 9), t(B, 9), t(O, 9)]], false, NOW);
+  assert.deepEqual(s.players[0].rack, [t(R, 9)]);
+});
+
+test('without the house rule a freed joker may join any set', () => {
+  const s = game();
+  s.players[0].melded = true;
+  setup(s, [[t(R, 5), t(K, 2)], [t(K, 5)]], [[t(R, 4), J1, t(R, 6)], [t(K, 9), t(B, 9), t(O, 9)]]);
+  commit(s, 'p0', n(s), [[t(R, 4), t(R, 5), t(R, 6)], [t(K, 9), t(B, 9), t(O, 9), J1]], false, NOW);
+  assert.deepEqual(s.players[0].rack, [t(K, 2)]);
+});
+
 test('invalid move with penalty rule: player draws penalty tiles and the table stays', () => {
   const s = game(2, { invalidPenalty: 3 });
   setup(s, [[t(K, 1), t(K, 2), t(K, 3)], [t(K, 5)]]);

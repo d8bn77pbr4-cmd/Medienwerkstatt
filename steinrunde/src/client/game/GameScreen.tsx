@@ -2,16 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SetPos, View } from '../../shared/game.ts';
 import type { ClientMsg } from '../../shared/protocol.ts';
 import { formatCode } from '../../shared/protocol.ts';
+import { checkSet } from '../../shared/rules.ts';
+import { isJoker } from '../../shared/tiles.ts';
 import { TileBack, tileLabel } from '../ui/Tile.tsx';
 import { Modal } from '../ui/common.tsx';
-import { getPrefs, getRackSlots, motionReduced, saveRackSlots } from '../store.ts';
+import { getPrefs, getRackSlots, getWork, motionReduced, saveRackSlots, saveWork } from '../store.ts';
 import type { ConnStatus } from '../api.ts';
 import { analyze, joinGuard } from './analysis.ts';
 import {
-  findSpot, insertBest, mergeLayoutRuns, moveSet, placeTile, reconcile, reflow, removeTile, rowsUsed, sameLayout, tileAt,
+  addSet, dropTiles, mergeLayoutRuns, moveSet, newKey, positions, reconcile, reflow, removeTiles, sameLayout, splitSet,
   toServer, type Cell, type Side, type TableLayout,
 } from './layout.ts';
-import { dropOnRack, reconcileRack, sortRack, type Slots } from './rack.ts';
+import { dropOnRack, reconcileRack, slotsFromRecord, slotsToRecord, sortRack, type Slots } from './rack.ts';
 import { newGeo } from './geometry.ts';
 import { buzz, spawnFrom } from './motion.ts';
 import { Board } from './Board.tsx';
@@ -19,6 +21,7 @@ import { Rack } from './Rack.tsx';
 import { GameSheet, RoundResult, type Sheet } from './GameSheets.tsx';
 import { Countdown, TimeBar } from './TurnClock.tsx';
 import { useDrag, type DragApi, type DragSrc, type DropAt, type Mark } from './useDrag.ts';
+import type { ZoomOpts } from './zoom.ts';
 import type { Zone } from './PosTile.tsx';
 
 export interface Draft {
@@ -36,7 +39,8 @@ export interface GameProps {
   errorSeq: number;
   send(msg: ClientMsg): boolean;
   toast(text: string, kind?: 'info' | 'error' | 'good'): void;
-  onLeave(): void;
+  /** Leaves the room; `ask` = false when the player already confirmed. */
+  onLeave(ask?: boolean): void;
 }
 
 interface Work {
@@ -77,11 +81,61 @@ function handSlots(hand: readonly number[], current: Slots, earlier: Slots | nul
 }
 
 const sameSlots = (a: Slots, b: Slots) => a.size === b.size && [...a].every(([id, s]) => b.get(id) === s);
-const without = (s: Slots, id: number): Slots => {
+const withoutAll = (s: Slots, ids: readonly number[]): Slots => {
+  if (!ids.some((id) => s.has(id))) return s;
   const out = new Map(s);
-  out.delete(id);
+  for (const id of ids) out.delete(id);
   return out;
 };
+
+/** The turn saved before a reload, if it belongs to this very turn and holds exactly the same tiles (ADR-009). */
+function restoredWork(code: string, n: number, round: number, table: readonly (readonly number[])[], rack: readonly number[], cols: number): Work | null {
+  const s = getWork(code);
+  if (!s || s.n !== n || s.round !== round || !Array.isArray(s.sets)) return null;
+  const slots = slotsFromRecord(s.slots);
+  if (!slots) return null;
+  const key = (ids: number[]) => ids.sort((a, b) => a - b).join(',');
+  const rackSet = new Set(rack);
+  if ([...slots.keys()].some((id) => !rackSet.has(id))) return null;
+  if (key([...table.flat(), ...rack]) !== key([...s.sets.flatMap((x) => x.ids), ...slots.keys()])) return null;
+  const layout = reflow({ cols: s.cols, sets: s.sets.map((x) => ({ k: newKey(x.ids[0]), r: x.r, c: x.c, ids: [...x.ids] })) }, cols);
+  return { layout, slots };
+}
+
+/* ---------- layout kind (ADR-007) ---------- */
+
+export type Kind = 'desk' | 'phone' | 'phone-land';
+const kindOf = (): Kind => {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  if (w >= 900 && h >= 600) return 'desk';
+  return w > h ? 'phone-land' : 'phone';
+};
+function useKind(): Kind {
+  const [kind, setKind] = useState(kindOf);
+  useEffect(() => {
+    const on = () => setKind(kindOf());
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
+  return kind;
+}
+
+/** Tile sizes per layout: the table zooms between min and max (ADR-006), the rack uses its own size. */
+function sizes(kind: Kind, large: boolean): { zoom: ZoomOpts; rack: number } {
+  const f = large ? 1.15 : 1;
+  if (kind === 'desk') {
+    const rack = Math.min(58, Math.max(36, window.innerHeight * 0.065));
+    return { zoom: { minTw: 24 * f, maxTw: 64 * f }, rack: rack * (large ? 1.1 : 1) };
+  }
+  if (kind === 'phone-land') return { zoom: { minTw: 24 * f, maxTw: 50 * f }, rack: large ? 38 : 34 };
+  return { zoom: { minTw: 26 * f, maxTw: 46 * f }, rack: large ? 46 : 40 };
+}
+
+/** Where the opponents sit around the table (clockwise after the player, who sits at the bottom). */
+const seatPos = (i: number, n: number): string => (n === 1 ? 'top' : n === 2 ? (i === 0 ? 'left' : 'right') : ['left', 'top', 'right'][i] ?? 'top');
+
+const NOT_YET = 'Vor deiner ersten Auslage darfst du nur eigene, neue Sätze bilden.';
 
 export function GameScreen({ view, draft, status, clockOffset, errorSeq, send, toast, onLeave }: GameProps) {
   const me = view.players.find((p) => p.id === view.you) ?? view.players[0];
@@ -91,9 +145,15 @@ export function GameScreen({ view, draft, status, clockOffset, errorSeq, send, t
   const rules = view.rules;
   const prefs = useMemo(getPrefs, []);
   const large = prefs.tileSize === 'large';
+  const kind = useKind();
+  const size = useMemo(() => sizes(kind, large), [kind, large]);
   const rootRef = useRef<HTMLDivElement>(null);
   const geo = useMemo(newGeo, []);
-  const [cols, setCols] = useState(13);
+  const [grid, setGrid] = useState({ cap: 0, wrap: 13 });
+  const gridRef = useRef(grid);
+  gridRef.current = grid;
+  /** Hard column limit of the table model: what fits at the smallest zoom (ADR-006). */
+  const cols = grid.cap || 30;
   const [rackCols, setRackCols] = useState(10);
   const shown = shownTable(view, draft);
 
@@ -106,13 +166,15 @@ export function GameScreen({ view, draft, status, clockOffset, errorSeq, send, t
   const [history, setHistory] = useState<Work[]>([]);
   const [turnStart, setTurnStart] = useState<TurnStart | null>(null);
   const [sync, setSync] = useState({ sig: '', round: view.round });
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [freed, setFreed] = useState<number[]>([]);
   const [pending, setPending] = useState(false);
   const [locked, setLocked] = useState(false);
   const [drawnHi, setDrawnHi] = useState<number | null>(null);
   const [banner, setBanner] = useState<string | null>(null);
   const [sheet, setSheet] = useState<Sheet>(null);
   const [confirmPenalty, setConfirmPenalty] = useState(false);
+  const [askLeave, setAskLeave] = useState(false);
 
   /* ---------- follow the server (render-time sync, see ADR-004) ---------- */
   const sig = `${view.phase}|${view.round}|${turnN}|${myTurn}|${myTurn ? '' : JSON.stringify(shown)}|${view.rack.join(',')}|${cols}`;
@@ -121,17 +183,20 @@ export function GameScreen({ view, draft, status, clockOffset, errorSeq, send, t
     const newRound = !first && sync.round !== view.round;
     const continuing = myTurn && !!turnStart && turnStart.n === turnN && turnStart.round === view.round;
     if (continuing) {
-      const layout = work.layout.cols !== cols ? reflow(work.layout, cols) : work.layout;
+      const layout = reflow(work.layout, cols);
       const onTable = new Set(layout.sets.flatMap((s) => s.ids));
       setWork({ layout, slots: handSlots(view.rack.filter((id) => !onTable.has(id)), work.slots, null) });
       if (layout !== work.layout) setTurnStart({ ...turnStart, work: { ...turnStart.work, layout: reflow(turnStart.work.layout, cols) } });
     } else {
-      const layout = reconcile(work.layout, shown.table, shown.pos, cols);
+      const layout = reconcile(work.layout, shown.table, shown.pos, cols, grid.wrap);
       const slots = newRound ? reconcileRack(view.rack, null) : handSlots(view.rack, work.slots, turnStart?.work.slots ?? null);
       const next = { layout, slots };
-      setWork(next);
+      // back after a reload in the middle of the own turn: continue where the player was
+      const resumed = myTurn ? restoredWork(view.code, turnN, view.round, view.table, view.rack, cols) : null;
+      setWork(resumed ?? next);
       setHistory([]);
-      setSelected(null);
+      setSelected([]);
+      setFreed([]);
       setPending(false);
       setTurnStart(myTurn ? { n: turnN, round: view.round, work: next } : null);
     }
@@ -140,6 +205,43 @@ export function GameScreen({ view, draft, status, clockOffset, errorSeq, send, t
 
   useEffect(() => setPending(false), [errorSeq]);
   useEffect(() => saveRackSlots(view.code, work.slots), [work.slots, view.code]);
+  useEffect(() => {
+    if (!myTurn) return saveWork(view.code, null);
+    const t = setTimeout(() => saveWork(view.code, {
+      n: turnN,
+      round: view.round,
+      cols: work.layout.cols,
+      sets: work.layout.sets.map((s) => ({ r: s.r, c: s.c, ids: s.ids })),
+      slots: slotsToRecord(work.slots),
+    }), 120);
+    return () => clearTimeout(t);
+  }, [work, myTurn, turnN, view.round, view.code]);
+
+  /* ---------- back gesture / back button: ask instead of leaving the game (ADR-009) ---------- */
+  useEffect(() => {
+    if (!playing) return;
+    const url = location.href;
+    window.history.pushState({ sr: 'guard' }, '', url);
+    const onPop = () => {
+      window.history.pushState({ sr: 'guard' }, '', url);
+      setAskLeave(true);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [playing]);
+
+  /* ---------- fullscreen (desktop and browsers that allow it) ---------- */
+  const canFull = typeof document !== 'undefined' && !!document.fullscreenEnabled;
+  const [full, setFull] = useState(() => typeof document !== 'undefined' && !!document.fullscreenElement);
+  useEffect(() => {
+    const on = () => setFull(!!document.fullscreenElement);
+    document.addEventListener('fullscreenchange', on);
+    return () => document.removeEventListener('fullscreenchange', on);
+  }, []);
+  const toggleFull = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(() => toast('Vollbild ist in diesem Browser nicht möglich.'));
+  };
 
   /* ---------- turn start: announce, show the drawn tile, short lock while it flies in ---------- */
   const turnRef = useRef({ drawn: null as number | null, startedAt: 0, offset: 0 });
@@ -179,10 +281,22 @@ export function GameScreen({ view, draft, status, clockOffset, errorSeq, send, t
   /* ---------- analysis ---------- */
   const rackSet = useMemo(() => new Set(view.rack), [view.rack]);
   const analysis = useMemo(
-    () => analyze(work.layout.sets, view.table, view.rack, { melded: me.melded, firstMeldMin: rules.firstMeldMin, allowWrap: rules.allowWrap }),
-    [work.layout, view.table, view.rack, me.melded, rules.firstMeldMin, rules.allowWrap],
+    () => analyze(work.layout.sets, view.table, view.rack, {
+      melded: me.melded, firstMeldMin: rules.firstMeldMin, allowWrap: rules.allowWrap, jokerStrict: rules.jokerStrict,
+    }),
+    [work.layout, view.table, view.rack, me.melded, rules.firstMeldMin, rules.allowWrap, rules.jokerStrict],
   );
   const placedSet = useMemo(() => new Set(analysis.placed), [analysis.placed]);
+  const selSet = useMemo(() => new Set(selected), [selected]);
+  /** Freed jokers glow while they lie loose or in a set that is not valid yet. */
+  const freedShown = useMemo(() => {
+    const out = new Set<number>();
+    for (const id of freed) {
+      const s = work.layout.sets.find((x) => x.ids.includes(id));
+      if (s && !analysis.checks.get(s.k)?.ok) out.add(id);
+    }
+    return out;
+  }, [freed, work.layout, analysis.checks]);
   const dirty = analysis.placed.length > 0 || analysis.tableChanged;
   const canEdit = myTurn && !pending && !locked;
 
@@ -196,124 +310,181 @@ export function GameScreen({ view, draft, status, clockOffset, errorSeq, send, t
     setDrawnHi(null);
     return true;
   };
-  const settle = (layout: TableLayout) => mergeLayoutRuns(layout, rules.allowWrap, joinGuard(me.melded, rackSet)).layout;
+  /** Runs that continue the set that just changed are joined (the server joins all of them at the end). */
+  const settle = (layout: TableLayout, k: string | null) =>
+    k === null ? layout : mergeLayoutRuns(layout, rules.allowWrap, joinGuard(me.melded, rackSet), k).layout;
   const zoneOf = (id: number): Zone => (workRef.current.slots.has(id) ? 'rack' : 'board');
   const canDrag = (id: number, from: Zone) => from === 'rack' || (canEdit && (me.melded || placedSet.has(id)));
   /** Before the first meld a tile may only join a set made of the player's own tiles. */
   const ownOnly = (layout: TableLayout, k: string) => me.melded || !!layout.sets.find((s) => s.k === k)?.ids.every((x) => rackSet.has(x));
+  /** Table with the column width the player sees now (new sets are placed inside it). */
+  const viewLayout = (l: TableLayout): TableLayout => ({ ...l, wrap: gridRef.current.wrap });
 
-  const simulate = (src: DragSrc, at: DropAt): { next: Work; mark: Mark } | null => {
+  /** Tiles in reading order: rack by slot, table by row and column. */
+  const inOrder = (ids: readonly number[]): number[] => {
     const w = workRef.current;
-    if (src.kind === 'tile') {
-      const { id, from } = src;
-      if (at.zone === 'rack') {
-        if (from === 'board' && !(canEdit && placedSet.has(id))) return null;
-        const occupied = [...w.slots].some(([tid, s]) => s === at.slot && tid !== id);
-        return {
-          next: { layout: from === 'board' ? removeTile(w.layout, id) : w.layout, slots: dropOnRack(w.slots, id, at.slot, at.side) },
-          mark: { zone: 'rack', r: Math.floor(at.slot / rackCols), c: at.slot % rackCols, len: 1, caret: occupied ? at.side : null },
-        };
-      }
-      if (!canDrag(id, from) || !canEdit) return null;
-      const base = from === 'board' ? removeTile(w.layout, id) : w.layout;
-      const res = placeTile(base, id, { r: at.r, c: at.c }, at.side);
-      if (!ownOnly(res.layout, res.k)) return null;
-      const on = tileAt(w.layout, at);
-      return {
-        next: { layout: res.layout, slots: from === 'rack' ? without(w.slots, id) : w.slots },
-        mark: { zone: 'board', r: at.r, c: at.c, len: 1, caret: on && on.set.ids[on.idx] !== id ? at.side : null },
-      };
-    }
-    const set = w.layout.sets.find((s) => s.k === src.k);
-    if (!set || !canEdit) return null;
-    if (at.zone === 'rack') {
-      if (!set.ids.every((id) => placedSet.has(id))) return null;
-      let slots = w.slots;
-      set.ids.forEach((id, i) => {
-        slots = dropOnRack(slots, id, at.slot + i, 'before');
-      });
-      const c = at.slot % rackCols;
-      return {
-        next: { layout: { ...w.layout, sets: w.layout.sets.filter((s) => s !== set) }, slots },
-        mark: { zone: 'rack', r: Math.floor(at.slot / rackCols), c, len: Math.min(set.ids.length, rackCols - c), caret: null },
-      };
-    }
-    const c = Math.max(0, Math.min(cols - set.ids.length, at.c));
-    return {
-      next: { layout: moveSet(w.layout, src.k, { r: at.r, c }), slots: w.slots },
-      mark: { zone: 'board', r: at.r, c, len: set.ids.length, caret: null },
+    const pos = positions(w.layout);
+    const key = (id: number) => {
+      const s = w.slots.get(id);
+      if (s !== undefined) return s;
+      const p = pos.get(id);
+      return p ? 1e6 + p.r * 1000 + p.c : 2e6;
     };
+    return [...ids].sort((a, b) => key(a) - key(b));
+  };
+  const selSrc = (): DragSrc | null => {
+    if (!selected.length) return null;
+    if (selected.length === 1) return { kind: 'tile', id: selected[0], from: zoneOf(selected[0]) };
+    return { kind: 'tiles', ids: inOrder(selected), grab: 0 };
   };
 
-  const commitSim = (sim: { next: Work } | null): boolean => {
+  type Sim = { next: Work; mark: Mark; k: string | null; freed: number | null };
+  const simulate = (src: DragSrc, at: DropAt): Sim | null => {
+    const w = workRef.current;
+    if (src.kind === 'set') {
+      const set = w.layout.sets.find((s) => s.k === src.k);
+      if (!set || !canEdit) return null;
+      if (at.zone === 'rack') {
+        if (!set.ids.every((id) => placedSet.has(id))) return null;
+        let slots = w.slots;
+        set.ids.forEach((id, i) => {
+          slots = dropOnRack(slots, id, at.slot + i, 'before');
+        });
+        const c = at.slot % rackCols;
+        return {
+          next: { layout: { ...w.layout, sets: w.layout.sets.filter((s) => s !== set) }, slots },
+          mark: { zone: 'rack', r: Math.floor(at.slot / rackCols), c, len: Math.min(set.ids.length, rackCols - c), caret: null },
+          k: null,
+          freed: null,
+        };
+      }
+      const c = Math.max(0, Math.min(cols - set.ids.length, at.c));
+      return {
+        next: { layout: moveSet(w.layout, src.k, { r: at.r, c }), slots: w.slots },
+        mark: { zone: 'board', r: at.r, c, len: set.ids.length, caret: null },
+        k: src.k,
+        freed: null,
+      };
+    }
+    const ids = src.kind === 'tile' ? [src.id] : src.ids;
+    if (!ids.every((id) => canDrag(id, zoneOf(id)))) return null;
+    const fromBoard = ids.filter((id) => !w.slots.has(id));
+    if (at.zone === 'rack') {
+      if (fromBoard.length && !(canEdit && fromBoard.every((id) => placedSet.has(id)))) return null;
+      let slots = w.slots;
+      if (ids.length === 1) slots = dropOnRack(slots, ids[0], at.slot, at.side);
+      else ids.forEach((id, i) => {
+        slots = dropOnRack(slots, id, at.slot + i, 'before');
+      });
+      const occupied = ids.length === 1 && [...w.slots].some(([tid, s]) => s === at.slot && tid !== ids[0]);
+      const c = at.slot % rackCols;
+      return {
+        next: { layout: fromBoard.length ? removeTiles(w.layout, fromBoard) : w.layout, slots },
+        mark: { zone: 'rack', r: Math.floor(at.slot / rackCols), c, len: Math.min(ids.length, rackCols - c), caret: occupied ? at.side : null },
+        k: null,
+        freed: null,
+      };
+    }
+    if (!canEdit) return null;
+    const res = dropTiles(viewLayout(removeTiles(w.layout, fromBoard)), ids, { r: at.r, c: at.c }, at.side, rules.allowWrap);
+    if (!ownOnly(res.layout, res.k)) return null;
+    const set = res.layout.sets.find((s) => s.k === res.k)!;
+    const ok = res.freed !== null || set.ids.length >= 3 ? checkSet(set.ids, rules.allowWrap).ok : null;
+    const mark: Mark = res.freed !== null
+      ? { zone: 'board', ...res.mark, caret: null, ok, swap: true }
+      : { zone: 'board', r: set.r, c: set.c, len: set.ids.length, caret: null, ok };
+    return { next: { layout: res.layout, slots: withoutAll(w.slots, ids) }, mark, k: res.k, freed: res.freed };
+  };
+
+  const commitSim = (sim: Sim | null): boolean => {
     if (!sim) return false;
     const changedTable = sim.next.layout !== workRef.current.layout;
-    const ok = apply(changedTable ? { ...sim.next, layout: settle(sim.next.layout) } : sim.next);
-    setSelected(null);
+    const ok = apply(changedTable ? { ...sim.next, layout: settle(sim.next.layout, sim.k) } : sim.next);
+    if (ok && sim.freed !== null) {
+      const j = sim.freed;
+      setFreed((f) => [...f.filter((x) => x !== j), j]);
+      setSelected([j]);
+      buzz([8, 40, 8]);
+      toast(rules.jokerStrict
+        ? 'Joker befreit – leg ihn in diesem Zug mit zwei eigenen Steinen in einen neuen Satz.'
+        : 'Joker befreit – leg ihn in diesem Zug wieder an.', 'good');
+    } else setSelected([]);
     return ok;
   };
 
-  const placeSelectedInSet = (k: string) => {
-    const sel = selected;
-    if (sel === null || !canEdit) return;
-    const w = workRef.current;
-    const set = w.layout.sets.find((s) => s.k === k);
-    if (!set || set.ids.includes(sel)) return setSelected(null);
-    if (!canDrag(sel, zoneOf(sel))) return;
-    const base = zoneOf(sel) === 'board' ? removeTile(w.layout, sel) : w.layout;
-    const layout = insertBest(base, k, sel, rules.allowWrap);
-    if (!ownOnly(layout, k)) {
-      toast('Vor deiner ersten Auslage darfst du nur eigene, neue Sätze bilden.');
-      return;
-    }
-    apply({ layout: settle(layout), slots: without(w.slots, sel) });
-    setSelected(null);
+  /** Puts the selection onto the table at a cell (snapping, joker swap); explains a refused first-meld move. */
+  const placeAt = (at: DropAt) => {
+    const src = selSrc();
+    if (!src || !canEdit) return;
+    if (!commitSim(simulate(src, at)) && at.zone === 'board' && !me.melded) toast(NOT_YET);
   };
 
-  const placeSelectedNew = () => {
-    const sel = selected;
-    if (sel === null || !canEdit) return;
+  const placeNew = () => {
+    if (!selected.length || !canEdit) return;
     const w = workRef.current;
-    const from = zoneOf(sel);
-    const base = from === 'board' ? removeTile(w.layout, sel) : w.layout;
-    const spot = findSpot(base, 3, { r: rowsUsed(base), c: 0 });
-    commitSim(simulate({ kind: 'tile', id: sel, from }, { zone: 'board', r: spot.r, c: spot.c, side: 'before' }));
+    const ids = inOrder(selected);
+    if (!ids.every((id) => canDrag(id, zoneOf(id)))) return;
+    const base = viewLayout(removeTiles(w.layout, ids.filter((id) => !w.slots.has(id))));
+    const res = addSet(base, ids, { r: 0, c: 0 }, rules.allowWrap);
+    apply({ layout: settle(res.layout, res.k), slots: withoutAll(w.slots, ids) });
+    setSelected([]);
   };
 
-  const selectedToRack = () => {
-    const sel = selected;
-    if (sel === null) return;
+  const selectionToRack = () => {
+    const src = selSrc();
+    if (!src) return;
     const used = [...workRef.current.slots.values()];
-    const slot = used.length ? Math.max(...used) + 1 : 0;
-    commitSim(simulate({ kind: 'tile', id: sel, from: zoneOf(sel) }, { zone: 'rack', slot, side: 'before' }));
+    commitSim(simulate(src, { zone: 'rack', slot: used.length ? Math.max(...used) + 1 : 0, side: 'before' }));
+  };
+
+  /** The selected table tile starts a set of its own: the set is split in front of it. */
+  const splitHere = () => {
+    if (selected.length !== 1 || !canEdit) return;
+    const id = selected[0];
+    const w = workRef.current;
+    const set = w.layout.sets.find((s) => s.ids.includes(id));
+    if (!set || set.ids.indexOf(id) <= 0) return;
+    if (!me.melded && !set.ids.every((x) => placedSet.has(x))) return toast(NOT_YET);
+    apply({ layout: splitSet(viewLayout(w.layout), set.k, set.ids.indexOf(id)), slots: w.slots });
+    setSelected([]);
   };
 
   const tap = (id: number, from: Zone) => {
     const sel = selected;
-    if (sel === id) return setSelected(null);
-    if (sel !== null) {
+    if (sel.includes(id)) return setSelected(sel.filter((x) => x !== id));
+    if (sel.length) {
+      const selZone = zoneOf(sel[0]);
       if (from === 'board' && canEdit) {
         const set = workRef.current.layout.sets.find((s) => s.ids.includes(id));
-        if (set && !set.ids.includes(sel)) return placeSelectedInSet(set.k);
+        const p = positions(workRef.current.layout).get(id);
+        if (set && p && !sel.some((x) => set.ids.includes(x))) return placeAt({ zone: 'board', r: p.r, c: p.c, side: 'after' });
       }
-      if (from === 'rack') {
+      if (from === 'rack' && selZone === 'board') {
         const slot = workRef.current.slots.get(id)!;
-        if (commitSim(simulate({ kind: 'tile', id: sel, from: zoneOf(sel) }, { zone: 'rack', slot, side: 'before' }))) return;
+        const src = selSrc();
+        if (src && commitSim(simulate(src, { zone: 'rack', slot, side: 'before' }))) return;
       }
+      // same place, may move: the tile joins the selection (several tiles move together)
+      if (zoneOf(id) === selZone && canDrag(id, from)) return setSelected([...sel, id]);
     }
     if (from === 'board' && !canDrag(id, 'board')) {
       if (myTurn && !me.melded) toast('Vor deiner ersten Auslage darfst du liegende Steine nicht bewegen.');
-      return setSelected(null);
+      return setSelected([]);
     }
-    setSelected(id);
+    setSelected([id]);
   };
 
   const api: DragApi = {
     canDrag,
+    group: (id) => (selected.length > 1 && selected.includes(id) && selected.every((x) => canDrag(x, zoneOf(x))) ? inOrder(selected) : null),
     liftSet: (id) => {
       if (!canEdit) return null;
       const s = workRef.current.layout.sets.find((x) => x.ids.includes(id));
-      return s ? { k: s.k, ids: [...s.ids] } : null;
+      if (!s) return null;
+      const idx = s.ids.indexOf(id);
+      const ids = s.ids.slice(idx);
+      if (!ids.every((x) => canDrag(x, 'board'))) return null;
+      return idx === 0 ? { kind: 'set', k: s.k, ids: [...s.ids], grab: 0 } : { kind: 'tiles', ids, grab: 0 };
     },
     preview: (src, at) => simulate(src, at)?.mark ?? null,
     drop: (src, at) => {
@@ -329,7 +500,7 @@ export function GameScreen({ view, draft, status, clockOffset, errorSeq, send, t
       e.preventDefault();
       tap(id, zone);
     } else if (e.key === 'Escape') {
-      setSelected(null);
+      setSelected([]);
     } else if (zone === 'rack' && e.key.startsWith('Arrow')) {
       e.preventDefault();
       const w = workRef.current;
@@ -346,16 +517,18 @@ export function GameScreen({ view, draft, status, clockOffset, errorSeq, send, t
   };
   const onKey = useCallback((e: React.KeyboardEvent<HTMLElement>, id: number, zone: Zone) => keyRef.current(e, id, zone), []);
 
-  const onCell = (cell: Cell, side: Side) => {
-    if (selected === null || !canEdit) return;
-    if (!commitSim(simulate({ kind: 'tile', id: selected, from: zoneOf(selected) }, { zone: 'board', ...cell, side }))) {
-      if (!me.melded) toast('Vor deiner ersten Auslage darfst du nur eigene, neue Sätze bilden.');
-    }
+  const onCell = (cell: Cell, side: Side) => placeAt({ zone: 'board', ...cell, side });
+  const onFrame = (k: string) => {
+    const set = workRef.current.layout.sets.find((s) => s.k === k);
+    if (set) placeAt({ zone: 'board', r: set.r, c: set.c, side: 'before' });
   };
   const onSlot = (slot: number, side: Side) => {
-    if (selected === null) return;
-    commitSim(simulate({ kind: 'tile', id: selected, from: zoneOf(selected) }, { zone: 'rack', slot, side }));
+    const src = selSrc();
+    if (src) commitSim(simulate(src, { zone: 'rack', slot, side }));
   };
+  const onGrid = useCallback((g: { cap: number; wrap: number }) => {
+    setGrid((cur) => (cur.cap === g.cap && cur.wrap === g.wrap ? cur : g));
+  }, []);
 
   const undo = () => {
     if (!history.length) return;
@@ -363,14 +536,14 @@ export function GameScreen({ view, draft, status, clockOffset, errorSeq, send, t
     workRef.current = prev;
     setWork(prev);
     setHistory((h) => h.slice(0, -1));
-    setSelected(null);
+    setSelected([]);
   };
 
   const reset = () => {
     if (!turnStart) return;
     apply({ layout: turnStart.work.layout, slots: handSlots(view.rack, workRef.current.slots, turnStart.work.slots) });
     setHistory([]);
-    setSelected(null);
+    setSelected([]);
   };
 
   useEffect(() => {
@@ -379,7 +552,7 @@ export function GameScreen({ view, draft, status, clockOffset, errorSeq, send, t
         e.preventDefault();
         undo();
       }
-      if (e.key === 'Escape') setSelected(null);
+      if (e.key === 'Escape') setSelected([]);
     };
     window.addEventListener('keydown', k);
     return () => window.removeEventListener('keydown', k);
@@ -414,8 +587,14 @@ export function GameScreen({ view, draft, status, clockOffset, errorSeq, send, t
   const current = view.players.find((p) => p.id === view.turn?.playerId);
   const lastEvent = view.events[view.events.length - 1];
   const deadline = playing ? view.turn?.deadline ?? null : null;
-  const placing = selected !== null && canEdit;
-  const selOnBoard = selected !== null && !work.slots.has(selected);
+  const placing = selected.length > 0 && canEdit;
+  const selOnBoard = selected.length > 0 && selected.every((id) => !work.slots.has(id));
+  const splitTile = (() => {
+    if (selected.length !== 1 || !selOnBoard) return false;
+    const set = work.layout.sets.find((s) => s.ids.includes(selected[0]));
+    return !!set && set.ids.indexOf(selected[0]) > 0;
+  })();
+  const looseJoker = [...freedShown].some((id) => isJoker(id));
 
   const statusText = !playing
     ? lastEvent?.text ?? ''
@@ -424,18 +603,20 @@ export function GameScreen({ view, draft, status, clockOffset, errorSeq, send, t
         ? 'Wird geprüft …'
         : locked
           ? 'Du ziehst einen Stein …'
-          : analysis.canCommit
-            ? analysis.placed.length
-              ? `Bereit: ${analysis.placed.length} Stein${analysis.placed.length === 1 ? '' : 'e'} gelegt${!me.melded ? ` · ${analysis.meldPoints} Punkte` : ''}.`
-              : view.turn?.drew === false
-                ? 'Nichts zu legen? „Ich bin fertig“ – du passt (der Beutel ist leer).'
-                : 'Nichts gelegt – „Ich bin fertig“ beendet deinen Zug.'
-            : prefs.showHints ? analysis.hint : 'Du bist am Zug.'
+          : looseJoker && !analysis.canCommit
+            ? 'Der befreite Joker muss in diesem Zug wieder in einen gültigen Satz.'
+            : analysis.canCommit
+              ? analysis.placed.length
+                ? `Bereit: ${analysis.placed.length} Stein${analysis.placed.length === 1 ? '' : 'e'} gelegt${!me.melded ? ` · ${analysis.meldPoints} Punkte` : ''}.`
+                : view.turn?.drew === false
+                  ? 'Nichts zu legen? „Ich bin fertig“ – du passt (der Beutel ist leer).'
+                  : 'Nichts gelegt – „Ich bin fertig“ beendet deinen Zug.'
+              : prefs.showHints ? analysis.hint : 'Du bist am Zug.'
       : `${current?.name ?? 'Jemand'} ist am Zug${draft && draft.n === turnN ? ' und legt gerade …' : '.'}`;
 
   return (
     <div
-      className={`game${myTurn ? ' my-turn' : ''}${locked ? ' locked' : ''}`}
+      className={`game ${kind}${myTurn ? ' my-turn' : ''}${locked ? ' locked' : ''} seats-${others.length}`}
       ref={rootRef}
       onContextMenu={(e) => {
         if ((e.target as HTMLElement).closest('[data-tid]')) e.preventDefault();
@@ -450,6 +631,13 @@ export function GameScreen({ view, draft, status, clockOffset, errorSeq, send, t
           <span className="bar-sub">Runde {view.round}{me.melded ? '' : rules.firstMeldMin ? ` · Auslage ab ${rules.firstMeldMin}` : ''}</span>
         </div>
         {status !== 'online' && <span className="conn-badge" role="status">Verbinde …</span>}
+        {canFull && (
+          <button className="icon-btn full-btn" onClick={toggleFull} aria-label={full ? 'Vollbild beenden' : 'Vollbild'} title={full ? 'Vollbild beenden' : 'Vollbild'}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d={full ? 'M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5' : 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'} />
+            </svg>
+          </button>
+        )}
         <div className="bag" data-bag aria-label={`${view.poolCount} Steine im Beutel`}>
           <svg viewBox="0 0 40 44" aria-hidden="true">
             <path className="bag-body" d="M8 16 C2 26 4 40 20 41 C36 40 38 26 32 16 Z" />
@@ -461,10 +649,10 @@ export function GameScreen({ view, draft, status, clockOffset, errorSeq, send, t
       </header>
 
       <div className="seats" role="list" aria-label="Mitspieler">
-        {others.map((p) => {
+        {others.map((p, i) => {
           const active = view.turn?.playerId === p.id;
           return (
-            <div key={p.id} role="listitem" data-seat={p.id} className={`seat${active ? ' active' : ''}${p.connected ? '' : ' offline'}`}>
+            <div key={p.id} role="listitem" data-seat={p.id} className={`seat seat-${seatPos(i, others.length)}${active ? ' active' : ''}${p.connected ? '' : ' offline'}`}>
               <span className="avatar" aria-hidden="true">{p.name.slice(0, 1).toUpperCase()}</span>
               <span className="seat-info">
                 <span className="seat-name">{p.name}{p.id === view.hostId ? ' ★' : ''}</span>
@@ -485,37 +673,51 @@ export function GameScreen({ view, draft, status, clockOffset, errorSeq, send, t
         <Board
           layout={work.layout}
           geo={geo}
-          ideal={large ? 52 : 44}
-          onCols={setCols}
+          zoom={size.zoom}
+          onGrid={onGrid}
           checks={analysis.checks}
           showState={myTurn || !!(draft && draft.n === turnN)}
           fresh={placedSet}
-          selected={selected}
+          selected={selSet}
+          freed={freedShown}
           movable={(id) => canDrag(id, 'board')}
           placing={placing}
           onDown={onDown}
           onKey={onKey}
           onCell={onCell}
-          onFrame={placeSelectedInSet}
+          onFrame={onFrame}
           empty={myTurn ? 'Ziehe Steine hierher, um einen Satz zu legen.' : 'Der Tisch ist noch leer.'}
         />
         {placing && (
           <div className="place-tools">
-            <button className="chip" onClick={placeSelectedNew}>+ Neuer Satz</button>
-            {selOnBoard && placedSet.has(selected!) && <button className="chip" onClick={selectedToRack}>Zurück auf die Bank</button>}
+            <button className="chip" onClick={placeNew}>+ Neuer Satz</button>
+            {splitTile && <button className="chip" onClick={splitHere}>Trennen</button>}
+            {selOnBoard && selected.every((id) => placedSet.has(id)) && <button className="chip" onClick={selectionToRack}>Zurück auf die Bank</button>}
+            {selected.length > 1 && <span className="chip-note">{selected.length} Steine</span>}
           </div>
         )}
       </main>
 
       <div className={`status-line${myTurn && !analysis.canCommit && dirty ? ' warn' : ''}`} aria-live="polite">{statusText}</div>
 
+      <div className={`me-seat${myTurn ? ' active' : ''}`}>
+        <span className="avatar" aria-hidden="true">{me.name.slice(0, 1).toUpperCase()}</span>
+        <span className="seat-info">
+          <span className="seat-name">{me.name}</span>
+          <span className="seat-meta">
+            <b>{view.rack.length}</b>&nbsp;Steine
+            {me.melded && <span className="badge" title="Erste Auslage gemacht">✓</span>}
+          </span>
+        </span>
+      </div>
+
       <section className="rack-wrap" aria-label="Deine Bank">
         <Rack
           slots={work.slots}
           geo={geo}
-          ideal={large ? 60 : 52}
+          maxTw={size.rack}
           onCols={setRackCols}
-          selected={selected}
+          selected={selSet}
           drawn={drawnHi}
           onDown={onDown}
           onKey={onKey}
@@ -563,6 +765,17 @@ export function GameScreen({ view, draft, status, clockOffset, errorSeq, send, t
           <div className="modal-actions">
             <button className="btn ghost" onClick={() => setConfirmPenalty(false)}>Weiter legen</button>
             <button className="btn danger" onClick={() => finish(true)}>Abgeben</button>
+          </div>
+        </Modal>
+      )}
+
+      {askLeave && (
+        <Modal label="Spiel verlassen?" onClose={() => setAskLeave(false)}>
+          <h2>Spiel verlassen?</h2>
+          <p>Die Runde läuft gerade. Wenn du den Raum verlässt, gehen deine Steine zurück in den Beutel.</p>
+          <div className="modal-actions">
+            <button className="btn primary" onClick={() => setAskLeave(false)} autoFocus>Weiterspielen</button>
+            <button className="btn danger" onClick={() => onLeave(false)}>Raum verlassen</button>
           </div>
         </Modal>
       )}

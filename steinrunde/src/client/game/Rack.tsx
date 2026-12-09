@@ -6,9 +6,10 @@ import { PosTile, type Zone } from './PosTile.tsx';
 export interface RackProps {
   slots: Slots;
   geo: Geo;
-  ideal: number;
+  /** Largest tile width (px); the rack uses at least 10 columns. */
+  maxTw: number;
   onCols(cols: number): void;
-  selected: number | null;
+  selected: ReadonlySet<number>;
   drawn: number | null;
   onDown(e: React.PointerEvent<HTMLElement>, id: number, zone: Zone): void;
   onKey(e: React.KeyboardEvent<HTMLElement>, id: number, zone: Zone): void;
@@ -19,11 +20,11 @@ export interface RackProps {
 export const Rack = memo(function Rack(p: RackProps) {
   const ref = useRef<HTMLDivElement>(null);
   const markRef = useRef<HTMLDivElement>(null);
-  const m = useMetrics(ref, (w, h) => computeMetrics(w, h, p.ideal, 10, 30, 64), [p.ideal]);
+  const m = useMetrics(ref, (w, h) => computeMetrics(w, h, p.maxTw / 0.93, 10, 30, p.maxTw), [p.maxTw]);
 
   useEffect(() => {
     if (!m || !ref.current) return;
-    p.geo.rack = { ...m, el: ref.current, mark: markRef.current };
+    p.geo.rack = { ...m, el: ref.current, mark: markRef.current, s: 1, ox: 0, oy: 0 };
     p.onCols(m.cols);
   });
   useEffect(() => () => {
@@ -37,7 +38,7 @@ export const Rack = memo(function Rack(p: RackProps) {
     if (!m || performance.now() - p.geo.dragEndedAt < 350) return;
     if ((e.target as HTMLElement).closest('[data-tid]')) return;
     const el = ref.current!;
-    const hit = cellAt({ ...m, el, mark: null }, el.getBoundingClientRect(), el.scrollTop, e.clientX, e.clientY);
+    const hit = cellAt({ ...m, el, mark: null, s: 1, ox: 0, oy: 0 }, el.getBoundingClientRect(), el.scrollTop, e.clientX, e.clientY);
     if (hit) p.onSlot(hit.r * m.cols + hit.c, hit.frac < 0.5 ? 'before' : 'after');
   };
 
@@ -63,8 +64,9 @@ export const Rack = memo(function Rack(p: RackProps) {
               x={cellX(m, s % m.cols)}
               y={cellY(m, Math.floor(s / m.cols))}
               movable
-              selected={p.selected === id}
-              drawn={p.drawn === id}
+              selected={p.selected.has(id)}
+              glow={p.drawn === id}
+              note={p.drawn === id ? ', gerade gezogen' : ''}
               onDown={p.onDown}
               onKey={p.onKey}
             />

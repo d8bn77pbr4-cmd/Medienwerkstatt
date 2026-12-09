@@ -148,3 +148,16 @@ test('mergeRuns joins chains and respects a veto', () => {
   const none = mergeRuns(sets, false, () => false);
   assert.equal(none.sets.length, 3);
 });
+
+test('strict joker check: retrieved jokers need two tiles from the rack in their set', async () => {
+  const { strictJokerError } = await import('./rules.ts');
+  const { NUMBERED_TILES: N, tileId: id } = await import('./tiles.ts');
+  const J = N;
+  const old = [[id(1, 4), J, id(1, 6)]];
+  // the joker stays with its set (it was extended): not retrieved
+  assert.equal(strictJokerError(old, [[id(1, 4), J, id(1, 6), id(1, 7)]], new Set([id(1, 7)])), null);
+  // retrieved into a set with one own tile
+  assert.ok(strictJokerError(old, [[id(1, 4), id(1, 5), id(1, 6)], [id(0, 9), id(2, 9), J]], new Set([id(1, 5), id(0, 9)])));
+  // retrieved with two own tiles
+  assert.equal(strictJokerError(old, [[id(1, 4), id(1, 5), id(1, 6)], [id(0, 9), id(2, 9), J]], new Set([id(1, 5), id(0, 9), id(2, 9)])), null);
+});

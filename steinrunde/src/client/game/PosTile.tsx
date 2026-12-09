@@ -14,8 +14,10 @@ export interface PosTileProps {
   selected?: boolean;
   /** Own tile placed on the table this turn. */
   fresh?: boolean;
-  /** Just drawn at turn start. */
-  drawn?: boolean;
+  /** Highlighted (just drawn at turn start, or a freed joker). */
+  glow?: boolean;
+  /** Extra text for screen readers. */
+  note?: string;
   onDown(e: React.PointerEvent<HTMLElement>, id: number, zone: Zone): void;
   onKey(e: React.KeyboardEvent<HTMLElement>, id: number, zone: Zone): void;
 }
@@ -41,9 +43,12 @@ export const PosTile = memo(function PosTile(p: PosTileProps) {
     let duration = 190;
     let delay = 0;
     if (hint) {
-      const box = el.parentElement!.getBoundingClientRect();
-      const s = hint.box.width / (el.offsetWidth || hint.box.width);
-      from = `translate3d(${hint.box.left - box.left}px, ${hint.box.top - box.top}px, 0) scale(${s.toFixed(3)})`;
+      // the parent may be zoomed (the table plane): convert screen px into its own px
+      const parent = el.parentElement!;
+      const box = parent.getBoundingClientRect();
+      const ps = box.width / (parent.offsetWidth || box.width) || 1;
+      const s = hint.box.width / ((el.offsetWidth || hint.box.width) * ps);
+      from = `translate3d(${(hint.box.left - box.left) / ps}px, ${(hint.box.top - box.top) / ps}px, 0) scale(${s.toFixed(3)})`;
       duration = 260;
       delay = hint.delay;
     } else if (prev && (prev.x !== p.x || prev.y !== p.y)) {
@@ -55,7 +60,7 @@ export const PosTile = memo(function PosTile(p: PosTileProps) {
     el.animate([{ transform: from }, { transform: to }], { duration, delay, easing: EASE, fill: 'backwards' });
   }, [p.x, p.y, p.id]);
 
-  const cls = `${p.movable ? ' can-drag' : ''}${p.selected ? ' selected' : ''}${p.fresh ? ' fresh' : ''}${p.drawn ? ' drawn' : ''}`;
+  const cls = `${p.movable ? ' can-drag' : ''}${p.selected ? ' selected' : ''}${p.fresh ? ' fresh' : ''}${p.glow ? ' drawn' : ''}`;
   return (
     <div
       ref={ref}
@@ -65,7 +70,7 @@ export const PosTile = memo(function PosTile(p: PosTileProps) {
       data-zone={p.zone}
       role="button"
       tabIndex={0}
-      aria-label={`${tileLabel(p.id)}${p.zone === 'rack' ? ' (Bank)' : ''}${p.drawn ? ', gerade gezogen' : ''}`}
+      aria-label={`${tileLabel(p.id)}${p.zone === 'rack' ? ' (Bank)' : ''}${p.note ?? ''}`}
       aria-pressed={!!p.selected}
       onPointerDown={(e) => p.onDown(e, p.id, p.zone)}
       onKeyDown={(e) => p.onKey(e, p.id, p.zone)}

@@ -9,6 +9,7 @@ const K = {
   lastProfile: 'sr.lastProfile',
   rack: (code: string) => `sr.rack.${code}`,
   slots: (code: string) => `sr.slots.${code}`,
+  work: (code: string) => `sr.work.${code}`,
 };
 
 function read<T>(key: string, fallback: T): T {
@@ -64,6 +65,7 @@ export function dropSession(code: string): void {
   try {
     localStorage.removeItem(K.rack(code));
     localStorage.removeItem(K.slots(code));
+    localStorage.removeItem(K.work(code));
   } catch {
     /* ignore */
   }
@@ -91,7 +93,7 @@ export const BUILTIN_PROFILES: Profile[] = [
   },
   {
     id: 'streng', name: 'Streng – mit Strafsteinen', builtin: true, updatedAt: 0,
-    rules: { ...DEFAULT_RULES, turnSeconds: 90, timeoutPenalty: 2, invalidPenalty: 3, allowUndo: false },
+    rules: { ...DEFAULT_RULES, turnSeconds: 90, timeoutPenalty: 2, invalidPenalty: 3, allowUndo: false, jokerStrict: true },
   },
 ];
 
@@ -166,3 +168,23 @@ export function motionReduced(): boolean {
 
 export const getRackSlots = (code: string): Slots | null => slotsFromRecord(read<Record<string, number> | null>(K.slots(code), null));
 export const saveRackSlots = (code: string, slots: Slots): void => write(K.slots(code), slotsToRecord(slots));
+
+/* ---------- the turn being built, so a reload does not lose it (ADR-009) ---------- */
+
+export interface SavedWork {
+  n: number;
+  round: number;
+  cols: number;
+  sets: { r: number; c: number; ids: number[] }[];
+  slots: Record<string, number>;
+}
+
+export const getWork = (code: string): SavedWork | null => read<SavedWork | null>(K.work(code), null);
+export function saveWork(code: string, w: SavedWork | null): void {
+  if (w) return write(K.work(code), w);
+  try {
+    localStorage.removeItem(K.work(code));
+  } catch {
+    /* ignore */
+  }
+}

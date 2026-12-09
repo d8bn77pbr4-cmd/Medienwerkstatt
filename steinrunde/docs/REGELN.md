@@ -28,11 +28,12 @@ Der Server prüft jeden Zug. Der Browser zeigt schon beim Legen an, welche Sätz
 | Strafsteine für ungültigen Zug (statt Rücknahme) | 0–5 | 0 |
 | Rückgängig erlaubt | an/aus | an |
 | Reihen über 13 hinaus (12-13-1) | an/aus | aus |
+| Joker streng tauschen | an/aus | aus |
 | Notiz (eigene Hausregeln als Text) | bis 300 Zeichen | leer |
 
 ## Profile
 
-Fest eingebaut: **Klassisch**, **Mit Zeitlimit** (60 s), **Locker** (kein Mindestwert fürs erste Auslegen), **Streng** (90 s, Strafsteine, kein Rückgängig). Eingebaute Profile sind schreibgeschützt; „Als eigenes Profil kopieren“ erzeugt eine bearbeitbare Kopie.
+Fest eingebaut: **Klassisch**, **Mit Zeitlimit** (60 s), **Locker** (kein Mindestwert fürs erste Auslegen), **Streng** (90 s, Strafsteine, kein Rückgängig, Joker streng tauschen). Eingebaute Profile sind schreibgeschützt; „Als eigenes Profil kopieren“ erzeugt eine bearbeitbare Kopie.
 
 Eigene Profile: anlegen, bearbeiten, duplizieren, löschen (Menü „Hausregeln“). Sie liegen im Browser. Der Gastgeber wählt das Profil in der Lobby; beim Start wird ein unveränderlicher Schnappschuss im Raum gespeichert. Spätere Änderungen am Profil betreffen laufende Partien nicht.
 
@@ -40,3 +41,9 @@ Eigene Profile: anlegen, bearbeiten, duplizieren, löschen (Menü „Hausregeln�
 
 - Pflichtziehen zu Zugbeginn, serverseitig (ADR-003). Der frühere Knopf „Stein ziehen“, die Einstellung „Ziehen beendet den Zug“ und „Steine bei Zeitablauf ziehen“ sind entfallen. Ältere Räume werden beim Laden umgestellt.
 - Nach jedem gültigen Zug fügt der Server angrenzende Reihen derselben Farbe zusammen (z. B. Blau 3-4-5 und Blau 6-7-8 → 3–8), auch mit Joker, solange das Ergebnis gültig bleibt.
+
+## Änderungen v3 (2026-12-09)
+
+- **Joker tauschen (Grundregel):** Wer schon ausgelegt hat, darf einen Joker vom Tisch durch genau den Stein ersetzen, für den er steht (in einer Reihe die fehlende Zahl, in einer Gruppe eine fehlende Farbe). Der befreite Joker muss im selben Zug wieder in einen gültigen Satz – zurück auf die Bank darf er nie. Vor der ersten Auslage geht das nicht. Der Server prüft das wie jeden Umbau.
+- **Hausregel „Joker streng tauschen“:** Ein Joker, der aus seinem Satz genommen wurde (sein neuer Satz enthält keinen anderen Stein aus dem alten), darf nur in einen Satz mit mindestens zwei Steinen, die der Spieler in diesem Zug von seiner Bank legt. Serverseitig geprüft (Fehler „joker-strict“, bei Strafregel mit Strafsteinen).
+- Zwischenstände während des Zugs dürfen ungültig sein; geprüft wird erst bei „ICH BIN FERTIG“. Reihen, die sich fortsetzen, fügt der Browser nur für den gerade geänderten Satz zusammen; der Server fügt beim Abschluss wie bisher alle zusammen.

@@ -16,8 +16,13 @@ export interface Metrics {
 }
 
 export interface ZoneGeo extends Metrics {
+  /** The measured (scrolling) container. */
   el: HTMLElement;
   mark: HTMLElement | null;
+  /** Zoom of the plane inside `el` and its offset (the board, ADR-006); 1 and 0 for the rack. */
+  s: number;
+  ox: number;
+  oy: number;
 }
 
 export interface Geo {
@@ -70,8 +75,8 @@ export function useMetrics(
 /** Cell under a viewport point, using a rect cached at drag start plus the live scroll offset. */
 export function cellAt(g: ZoneGeo, rect: DOMRect, scrollTop: number, x: number, y: number): { c: number; r: number; frac: number } | null {
   if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return null;
-  const lx = x - rect.left - g.pad;
-  const ly = y - rect.top + scrollTop - g.pad;
+  const lx = (x - rect.left - g.ox) / g.s - g.pad;
+  const ly = (y - rect.top + scrollTop - g.oy) / g.s - g.pad;
   const fc = lx / g.cw;
   const c = Math.max(0, Math.min(g.cols - 1, Math.floor(fc)));
   const r = Math.max(0, Math.floor(ly / g.ch));

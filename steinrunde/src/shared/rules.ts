@@ -193,3 +193,26 @@ export function mergeRuns(
   }
   return { sets: out, from };
 }
+
+/**
+ * House rule „streng“ (ADR-008): a joker that was taken out of its set (its new set shares no other
+ * tile with the old one) must lie in a set with at least two tiles laid from the rack this turn.
+ */
+export function strictJokerError(
+  oldSets: readonly (readonly number[])[],
+  newSets: readonly (readonly number[])[],
+  placed: ReadonlySet<number>,
+): string | null {
+  const oldOf = new Map<number, readonly number[]>();
+  for (const s of oldSets) for (const id of s) if (isJoker(id)) oldOf.set(id, s);
+  for (const s of newSets) {
+    for (const id of s) {
+      const old = oldOf.get(id);
+      if (!old || s.some((x) => x !== id && old.includes(x))) continue;
+      if (s.filter((x) => placed.has(x)).length < 2) {
+        return 'Hausregel „streng“: Ein befreiter Joker muss mit mindestens zwei eigenen Steinen in einen neuen Satz.';
+      }
+    }
+  }
+  return null;
+}

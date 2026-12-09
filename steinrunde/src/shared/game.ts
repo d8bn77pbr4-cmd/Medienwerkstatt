@@ -1,5 +1,5 @@
 import { allTileIds, isValidTileId, shuffle, tilePenalty } from './tiles.ts';
-import { checkSet, mergeRuns, setKey } from './rules.ts';
+import { checkSet, mergeRuns, setKey, strictJokerError } from './rules.ts';
 import { type Rules, sanitizeRules, MAX_PLAYERS, MIN_PLAYERS } from './settings.ts';
 
 export type Phase = 'lobby' | 'playing' | 'ended';
@@ -332,6 +332,10 @@ export function validateMove(
   for (const s of sets) {
     const c = checkSet(s, rules.allowWrap);
     if (!c.ok) throw new GameError('invalid', `Ungültiger Satz: ${c.reason}`, true);
+  }
+  if (rules.jokerStrict) {
+    const err = strictJokerError(state.table, sets, new Set(placed));
+    if (err) throw new GameError('joker-strict', err, true);
   }
   if (p.melded) return 0;
 

@@ -39,7 +39,7 @@ Jeder Socket bekommt: eigene Bank, Tisch mit Platzhinweisen, Anzahl der Steine d
 
 ## Im Browser (localStorage)
 
-Name, Sitzungen je Raum (`code`, `token`, `playerId`), eigene Regelprofile, Anzeige-Einstellungen, Plätze der eigenen Bank (`sr.slots.CODE`: Stein → Platznummer, Lücken erlaubt). Keine personenbezogenen Daten auf dem Server außer dem frei gewählten Anzeigenamen.
+Name, Sitzungen je Raum (`code`, `token`, `playerId`), eigene Regelprofile, Anzeige-Einstellungen, Plätze der eigenen Bank (`sr.slots.CODE`: Stein → Platznummer, Lücken erlaubt), der eigene Zug in Arbeit (`sr.work.CODE`: `{ n, round, cols, sets: [{ r, c, ids }], slots }`, nur während des eigenen Zugs; nach einem Reload nur übernommen, wenn Zugnummer, Runde und Steine genau passen). Beides wird beim Verlassen des Raums gelöscht. Keine personenbezogenen Daten auf dem Server außer dem frei gewählten Anzeigenamen.
 
 ## API
 
@@ -50,6 +50,9 @@ Name, Sitzungen je Raum (`code`, `token`, `playerId`), eigene Regelprofile, Anze
 | POST | `/api/rooms/:code/join` | beitreten `{ name }` |
 | GET | `/api/rooms/:code/info` | Vorschau für Einladungen |
 | GET (WS) | `/api/rooms/:code/ws?token=` | Echtzeit; Nachrichten siehe `src/shared/protocol.ts` |
+| POST | `/api/rooms/:code/test` | **nur lokal mit `TEST_HOOKS=1`**: Tisch, Bänke, Auslage-Status und Zug für Testszenarien setzen; sonst 404 |
+
+Regelprofil (v3): neues Feld `jokerStrict` (bool, Standard `false`); fehlt es in älteren Räumen, ergänzt `sanitizeRules` den Standard.
 
 ## Versionen und Migration
 

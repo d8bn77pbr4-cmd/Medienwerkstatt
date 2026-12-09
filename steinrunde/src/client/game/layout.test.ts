@@ -164,3 +164,93 @@ test('colsFor never goes below a full run', () => {
   assert.equal(colsFor(900, 40), 22);
   assert.equal(colsFor(5000, 40), 30);
 });
+
+/* ---------- v3: snapping, blocks, splitting, joker swap ---------- */
+import { addSet, dropTiles, jokerSwapOk, removeTiles, splitSet } from './layout.ts';
+
+test('a tile dropped on a set goes to the valid place nearest to the pointer', () => {
+  const l = L(20, ['a', 0, 2, run(R, 5, 7)]);
+  // dropped on R5 (left side) – R8 only fits at the end
+  const res = dropTiles(l, [t(R, 8)], { r: 0, c: 2 }, 'before', false);
+  assert.deepEqual(res.layout.sets[0].ids, run(R, 5, 8));
+  assert.equal(res.layout.sets[0].c, 2, 'the first tile keeps its cell');
+  // R4 dropped on R7 goes to the front; the set grows to the left
+  const res2 = dropTiles(l, [t(R, 4)], { r: 0, c: 4 }, 'after', false);
+  assert.deepEqual(res2.layout.sets[0].ids, run(R, 4, 7));
+  assert.equal(res2.layout.sets[0].c, 1);
+  assertValid(res2.layout);
+});
+
+test('a block of tiles joins a set in a valid order', () => {
+  const l = L(20, ['a', 0, 0, run(B, 3, 5)]);
+  const res = dropTiles(l, [t(B, 7), t(B, 6)], { r: 0, c: 1 }, 'after', false);
+  assert.deepEqual(res.layout.sets[0].ids, run(B, 3, 7));
+  assert.equal(res.layout.sets.length, 1);
+});
+
+test('tiles dropped up to two cells next to a set end snap to it when they continue it', () => {
+  const l = L(20, ['a', 0, 0, run(K, 1, 3)]);
+  const res = dropTiles(l, [t(K, 4)], { r: 0, c: 5 }, 'before', false);
+  assert.deepEqual(res.layout.sets.map((s) => s.ids), [run(K, 1, 4)]);
+  // something that does not continue it stays where it was dropped
+  const res2 = dropTiles(l, [t(R, 9)], { r: 0, c: 5 }, 'before', false);
+  assert.equal(res2.layout.sets.length, 2);
+  assert.equal(res2.layout.sets[1].c, 5);
+});
+
+test('a new set of several tiles is laid in a valid order', () => {
+  const res = dropTiles(L(20), [t(K, 9), t(K, 7), t(K, 8)], { r: 1, c: 4 }, 'before', false);
+  assert.deepEqual(res.layout.sets[0].ids, run(K, 7, 9));
+  const res2 = addSet(L(20, ['a', 0, 0, run(R, 1, 3)]), [t(B, 6), t(B, 5)], { r: 0, c: 0 }, false);
+  assert.deepEqual(res2.layout.sets[1].ids, [t(B, 5), t(B, 6)]);
+  assertValid(res2.layout);
+});
+
+test('the exact tile dropped on a joker replaces it; the joker lies loose next to the set', () => {
+  const set = [t(R, 5), J, t(R, 7)];
+  assert.equal(jokerSwapOk(set, 1, t(R, 6), false), true);
+  assert.equal(jokerSwapOk(set, 1, t(R, 8), false), false);
+  assert.equal(jokerSwapOk(set, 1, t(B, 6), false), false);
+  const l = L(20, ['a', 0, 2, set], ['b', 0, 9, run(K, 1, 3)]);
+  const res = dropTiles(l, [t(R, 6)], { r: 0, c: 3 }, 'before', false);
+  assert.equal(res.freed, J);
+  const a = res.layout.sets.find((s) => s.k === 'a')!;
+  assert.deepEqual(a.ids, run(R, 5, 7));
+  const loose = res.layout.sets.find((s) => s.ids[0] === J)!;
+  assert.equal(loose.r, 0);
+  assert.equal(loose.c, 6, 'one free cell right of the set');
+  assertValid(res.layout);
+  // groups: a missing colour replaces the joker
+  const g = [t(K, 9), t(R, 9), J];
+  assert.equal(jokerSwapOk(g, 2, t(B, 9), false), true);
+  assert.equal(jokerSwapOk(g, 2, t(R, 9, 1), false), false);
+});
+
+test('splitting a set moves the right part one cell to the right', () => {
+  const l = L(20, ['a', 0, 0, run(K, 3, 8)], ['b', 0, 8, run(R, 1, 3)]);
+  const out = splitSet(l, 'a', 3);
+  const parts = out.sets.filter((s) => s.ids.some((id) => run(K, 3, 8).includes(id)));
+  assert.deepEqual(parts.map((s) => s.ids), [run(K, 3, 5), run(K, 6, 8)]);
+  assert.equal(parts[1].c, 4);
+  assertValid(out);
+});
+
+test('removing several tiles takes each off its set', () => {
+  const l = L(20, ['a', 0, 0, run(K, 3, 8)], ['b', 1, 0, run(R, 1, 3)]);
+  const out = removeTiles(l, [t(K, 8), t(R, 1)]);
+  assert.deepEqual(out.sets.map((s) => s.ids), [run(K, 3, 7), run(R, 2, 3)]);
+});
+
+test('new sets prefer the visible width (wrap) over the full capacity', () => {
+  const l: TableLayout = { cols: 40, wrap: 14, sets: [{ k: 'a', r: 0, c: 0, ids: run(K, 1, 13) }] };
+  const spot = findSpot(l, 5, { r: 0, c: 0 });
+  assert.ok(spot.c + 5 <= 14, `spot ${JSON.stringify(spot)} inside the visible width`);
+});
+
+test('auto-joining with a focus only joins runs that continue the changed set', () => {
+  const l = L(30, ['a', 0, 0, run(K, 1, 3)], ['b', 0, 5, run(K, 4, 6)], ['c', 1, 0, run(R, 1, 3)], ['d', 1, 5, run(R, 4, 6)]);
+  const out = mergeLayoutRuns(l, false, () => true, 'b').layout;
+  assert.equal(out.sets.length, 3);
+  assert.ok(out.sets.some((s) => s.ids.length === 6 && s.ids[0] === t(K, 1)));
+  assert.equal(mergeLayoutRuns(l, false).layout.sets.length, 2);
+});

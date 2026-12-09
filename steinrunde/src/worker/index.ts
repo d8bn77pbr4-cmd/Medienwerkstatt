@@ -60,7 +60,7 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
     return json({ error: 'busy', message: 'Bitte gleich noch einmal versuchen.' }, 503);
   }
 
-  const m = url.pathname.match(/^\/api\/rooms\/([^/]+)\/(join|info|ws)$/);
+  const m = url.pathname.match(/^\/api\/rooms\/([^/]+)\/(join|info|ws|test)$/);
   if (!m || !CODE_RE.test(m[1])) return json({ error: 'not_found' }, 404);
   const stub = roomStub(env, m[1]);
   switch (m[2]) {
@@ -74,6 +74,10 @@ async function handleApi(request: Request, env: Env, url: URL): Promise<Response
     }
     case 'ws':
       return stub.fetch(new Request(`https://room/ws${url.search}`, request));
+    case 'test':
+      // scenario setup for local end-to-end tests only; never available without TEST_HOOKS=1
+      if (env.TEST_HOOKS !== '1' || request.method !== 'POST') return json({ error: 'not_found' }, 404);
+      return stub.fetch('https://room/test', { method: 'POST', body: await request.text() });
   }
   return json({ error: 'not_found' }, 404);
 }

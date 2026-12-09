@@ -32,7 +32,7 @@ export function GameSheet({ view, sheet, setSheet, send, toast, onLeave }: Sheet
             navigator.clipboard?.writeText(`${location.origin}/r/${view.code}`).then(() => toast('Link kopiert.', 'good'), () => toast(`${location.origin}/r/${view.code}`));
           }}>Raum-Link kopieren</button>
           <button className="menu-item danger" onClick={onLeave}>Raum verlassen</button>
-          <p className="sheet-tip">Tipp: Lange auf einen Stein am Tisch drücken hebt den ganzen Satz an.</p>
+          <p className="sheet-tip">Tipps: Lange auf den ersten Stein eines Satzes drücken hebt den ganzen Satz an, auf einen späteren Stein den Rest ab dort. Mehrere Steine nacheinander antippen und gemeinsam ziehen. Einen passenden Stein auf einen Joker ziehen tauscht ihn aus.</p>
           <button className="btn primary block" onClick={() => setSheet(null)}>Zurück zum Spiel</button>
         </div>
       )}

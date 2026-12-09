@@ -92,8 +92,8 @@ export function RoomScreen({ code }: { code: string }) {
 
   const send = (msg: Parameters<RoomConnection['send']>[0]) => conn.current?.send(msg) ?? false;
 
-  const leave = () => {
-    if (!confirm('Raum verlassen? Während einer Runde gehen deine Steine zurück in den Beutel.')) return;
+  const leave = (ask = true) => {
+    if (ask && !confirm('Raum verlassen? Während einer Runde gehen deine Steine zurück in den Beutel.')) return;
     send({ t: 'leave' });
     dropSession(code);
     navigate('/');

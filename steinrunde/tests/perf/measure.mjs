@@ -5,7 +5,7 @@
 import { createRequire } from 'node:module';
 import { writeFileSync } from 'node:fs';
 import { createRoom, addPlayer, startRound } from '../../src/shared/game.ts';
-import { seededRng } from '../../src/shared/tiles.ts';
+import { NUMBERED_TILES, seededRng, tileId } from '../../src/shared/tiles.ts';
 import { DEFAULT_RULES, sanitizeRules } from '../../src/shared/settings.ts';
 
 const require = createRequire(import.meta.url);
@@ -130,6 +130,40 @@ const results = {};
       await new Promise((r) => setTimeout(r, 125));
     }
     await page.waitForTimeout(600);
+  });
+  bot.ws.close(); await ctx.close();
+}
+{ // 3) big table (21 sets, needs TEST_HOOKS=1): drag across the zoomed-out table
+  const { page, ctx, cdp, bot } = await setup(browser, 0);
+  const code = page.url().split('/r/')[1].slice(0, 6);
+  const t = (c, v, copy = 0) => tileId(c, v, copy);
+  const run = (c, a, b) => Array.from({ length: b - a + 1 }, (_, i) => t(c, a + i));
+  const many = [
+    ...[0, 1, 2, 3].flatMap((c) => [run(c, 1, 3), run(c, 4, 6), run(c, 7, 9), run(c, 10, 12)]),
+    ...[1, 2, 3, 4].map((v) => [t(0, v, 1), t(1, v, 1), t(2, v, 1)]),
+    [t(1, 5, 1), NUMBERED_TILES, t(1, 7, 1)],
+  ];
+  const rackA = [5, 6, 7, 8, 9, 10, 11, 12, 13].map((v) => t(3, v, 1)).concat([t(0, 13), t(1, 13), t(2, 13), t(3, 13), t(0, 9, 1)]);
+  const res = await post(`/api/rooms/${code}/test`, { table: many, racks: [rackA, [t(0, 10, 1), t(1, 10, 1)]], melded: [true, true], turn: 0 });
+  if (!res.ok) throw new Error('test hook missing: start the worker with TEST_HOOKS=1');
+  await page.waitForFunction((n) => document.querySelectorAll('.board [data-tid]').length === n, many.flat().length);
+  await page.waitForTimeout(1200);
+  const tile = page.locator('.rack [data-tid]').nth(3);
+  const b = await tile.boundingBox();
+  const vw = page.viewportSize();
+  results.dragBigTable = await record(page, cdp, async () => {
+    for (let round = 0; round < 3; round++) {
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+      await page.mouse.down();
+      for (let i = 0; i <= 60; i++) {
+        const k = i / 60;
+        await page.mouse.move(vw.width * (0.15 + 0.7 * k), vw.height * (0.7 - 0.45 * Math.sin(k * Math.PI)));
+        await page.waitForTimeout(16);
+      }
+      await page.mouse.move(vw.width * 0.5, vw.height * 0.35);
+      await page.mouse.up();
+      await page.waitForTimeout(500);
+    }
   });
   bot.ws.close(); await ctx.close();
 }

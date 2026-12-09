@@ -1,5 +1,5 @@
 // Live check of the move being built (same rules as the server, which decides in the end).
-import { checkSet, setKey, type SetCheck } from '../../shared/rules.ts';
+import { checkSet, setKey, strictJokerError, type SetCheck } from '../../shared/rules.ts';
 import type { LSet } from './layout.ts';
 
 export interface Analysis {
@@ -19,6 +19,7 @@ export interface AnalyzeOpts {
   melded: boolean;
   firstMeldMin: number;
   allowWrap: boolean;
+  jokerStrict?: boolean;
 }
 
 export function analyze(
@@ -75,6 +76,8 @@ export function analyze(
     }
   } else if (!allValid) {
     hint = [...checks.values()].find((c) => !c.ok)!.reason;
+  } else if (o.jokerStrict && strictJokerError(serverTable, sets.map((s) => s.ids), placedSet)) {
+    hint = strictJokerError(serverTable, sets.map((s) => s.ids), placedSet)!;
   } else if (!o.melded && (touched || mixed)) {
     hint = 'Vor deiner ersten Auslage darfst du liegende Sätze nicht verändern.';
   } else if (!o.melded && meldPoints < o.firstMeldMin) {

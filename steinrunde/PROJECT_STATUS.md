@@ -1,6 +1,6 @@
 # Projektstand – Steinrunde
 
-Stand: 2026-12-09 (v2) · Live: https://steinrunde.d8bn77pbr4.workers.dev (öffentlich, ohne Anmeldung)
+Stand: 2026-12-09 (v3) · Live: https://steinrunde.d8bn77pbr4.workers.dev (öffentlich, ohne Anmeldung)
 
 ## Fertig
 - Spiellogik in TypeScript (`src/shared`), vom Server und vom Browser gemeinsam genutzt: Steine, Gruppen, Reihen, Joker, erstes Auslegen, Umbauen, Strafen, Zeitlimit, Passen, Wertung, Hausregeln.
@@ -17,17 +17,25 @@ Stand: 2026-12-09 (v2) · Live: https://steinrunde.d8bn77pbr4.workers.dev (öffe
 - Reihen gleicher Farbe werden nach dem Ablegen automatisch zusammengefügt (auch mit Joker), im Browser und im Server.
 - Neues Aussehen: glänzende Kunststoffsteine mit Fase, Holztisch mit warmem Licht, kompakte Bank.
 
+### v3 (2026-12-09)
+- Tisch als Zoom-Ebene: mitwachsend, ohne Scrollen auf Desktop-Größen auch bei 20+ Sätzen, Positionen unabhängig vom Zoom, Hysterese, kein Zoom während des Ziehens (ADR-006).
+- Eigene Aufbauten für Desktop (Spieler um den Tisch, Vollbild), Handy hoch und quer (ADR-007).
+- Bedienung: Einrasten mit Vorschau (grün/rot), Mehrfachauswahl, gemeinsames Ziehen, „Trennen“, Rest eines Satzes per langem Druck.
+- Joker-Tausch mit freiem Joker neben der Reihe; Hausregel „Joker streng tauschen“, serverseitig geprüft (ADR-008).
+- Zurück-Geste fragt nach, eigener Zug übersteht Reload (ADR-009).
+
 ## Tests (zuletzt 2026-12-09)
 | Test | Ergebnis |
 |---|---|
 | `npm run typecheck` | ohne Fehler |
-| `npm test` (Unit: Spiellogik, Tisch-Raster, Bank-Plätze, Zuganalyse) | 60/60 |
+| `npm test` (Unit: Spiellogik, Tisch-Raster, Zoom, Einrasten, Joker, Bank-Plätze, Zuganalyse) | 78/78 |
+| v3-Browsertest lokal (`tests/e2e/v3.mjs`, Testszenarien per `TEST_HOOKS`) | 15/15 |
 | Protokolltest lokal (`wrangler dev`) | 20/20 |
 | Browsertest lokal, Desktop beginnt (Ziehen per Maus) | 13/13 |
 | Browsertest lokal, Handy beginnt (Antippen) | 13/13 |
 | Protokolltest live (`--live`) | 19/19 |
 | Browsertest live (ohne festen Startwert) | 11/11 |
-| Performance (`tests/perf/measure.mjs`, iPhone 13, CPU 4×) | 59,6–59,8 FPS, 0 Ruckler, 0 ms lange Tasks |
+| Performance (`tests/perf/measure.mjs`, iPhone 13, CPU 4×) | v3: 58,9–59,4 FPS, p95 16,8 ms; Tisch mit 21 Sätzen 58,9 FPS, 1 Ruckler in 7,7 s |
 
 Browsertests prüfen: Laden, Manifest, Service Worker, Offline-Start, Raum erstellen, per Link beitreten, Start, Bänke getrennt (auch in den WebSocket-Frames), erstes Auslegen per Drag und per Tippen, Live-Entwurf beim Gegenüber, Pflichtziehen (Banner, markierter Stein, kein Ziehknopf), Zug ohne Legen, Reload behält Platz und freie Bankordnung, kein horizontales Überlaufen auf Handy/Tablet/Desktop, keine Skriptfehler.
 
@@ -38,6 +46,9 @@ Browsertests prüfen: Laden, Manifest, Service Worker, Offline-Start, Raum erste
 - Auf echten iPhones/Android-Geräten nicht getestet, nur in Geräteemulation.
 - Screenreader-Bedienung des Spieltischs grundlegend (ARIA-Labels, Tastatur), aber nicht mit echten Screenreadern geprüft.
 - Zeitleiste: Chrome rechnet pro Frame einen Style neu (≈6 ms/s ungedrosselt), Malen bleibt bei 0 – bewusst so gelassen.
+- Die Zurück-Geste wird über einen vorgehaltenen History-Eintrag abgefangen; Safari zeigt die Wisch-Animation trotzdem kurz, danach erscheint die Rückfrage.
+- Vollbild gibt es nur, wo der Browser es erlaubt (nicht auf dem iPhone).
+- Auf dem Handy ist bei sehr vollem Tisch Scrollen im Tisch nötig (bewusst: Steine sollen lesbar bleiben).
 - Live kann der Test „erstes Auslegen“ nicht laufen (Startwerte sind live absichtlich aus); er läuft lokal.
 
 ## Manuelle Schritte

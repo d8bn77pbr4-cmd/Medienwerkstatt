@@ -19,6 +19,8 @@ export interface Rules {
   allowUndo: boolean;
   /** Runs may continue past 13 (12-13-1, 13-1-2). At most 13 tiles, every number once. */
   allowWrap: boolean;
+  /** House rule „streng“: a joker taken from the table must go into a new set with at least two own tiles (ADR-008). */
+  jokerStrict: boolean;
   /** Free text for house rules, shown to all players. */
   note: string;
 }
@@ -33,11 +35,12 @@ export const DEFAULT_RULES: Rules = {
   invalidPenalty: 0,
   allowUndo: true,
   allowWrap: false,
+  jokerStrict: false,
   note: '',
 };
 
 type NumKey = 'startTiles' | 'firstMeldMin' | 'jokerCount' | 'jokerValue' | 'turnSeconds' | 'timeoutPenalty' | 'invalidPenalty';
-type BoolKey = 'allowUndo' | 'allowWrap';
+type BoolKey = 'allowUndo' | 'allowWrap' | 'jokerStrict';
 
 export const RULE_LIMITS: Record<NumKey, readonly [number, number]> = {
   startTiles: [7, 20],
@@ -53,7 +56,7 @@ export const NOTE_MAX = 300;
 export const MIN_TURN_SECONDS = 15;
 
 const NUM_KEYS = Object.keys(RULE_LIMITS) as NumKey[];
-const BOOL_KEYS: BoolKey[] = ['allowUndo', 'allowWrap'];
+const BOOL_KEYS: BoolKey[] = ['allowUndo', 'allowWrap', 'jokerStrict'];
 
 /** Turns any input into a valid rule set (missing or broken values fall back to the defaults). */
 export function sanitizeRules(input: unknown): Rules {
@@ -88,6 +91,7 @@ export function describeRules(r: Rules): string[] {
   ];
   if (r.invalidPenalty > 0) lines.push(`Ungültiger Zug: ${r.invalidPenalty} Strafsteine`);
   if (r.allowWrap) lines.push('Reihen über 13 hinaus erlaubt (z. B. 12-13-1)');
+  if (r.jokerStrict) lines.push('Joker tauschen: nur mit zwei eigenen Steinen in einem neuen Satz');
   if (!r.allowUndo) lines.push('Kein schrittweises Rückgängig');
   return lines;
 }

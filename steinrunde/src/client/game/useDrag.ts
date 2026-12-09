@@ -8,7 +8,10 @@ import type { Zone } from './PosTile.tsx';
 
 export type DragSrc =
   | { kind: 'tile'; id: number; from: Zone }
-  | { kind: 'set'; k: string; ids: number[]; grab: number };
+  /** A whole set on the table (keeps its identity). */
+  | { kind: 'set'; k: string; ids: number[]; grab: number }
+  /** Several tiles (a selection or the tail of a set), dropped as one contiguous block. */
+  | { kind: 'tiles'; ids: number[]; grab: number };
 
 export type DropAt =
   | { zone: 'board'; r: number; c: number; side: Side }
@@ -21,12 +24,18 @@ export interface Mark {
   c: number;
   len: number;
   caret: Side | null;
+  /** Would the set be valid after the drop (green) or not (red); null = no judgement. */
+  ok?: boolean | null;
+  /** The drop replaces a joker. */
+  swap?: boolean;
 }
 
 export interface DragApi {
   canDrag(id: number, from: Zone): boolean;
-  /** The set a long press on this table tile lifts, or null. */
-  liftSet(id: number): { k: string; ids: number[] } | null;
+  /** Several tiles that move together when this one is dragged (the selection), or null. */
+  group(id: number): number[] | null;
+  /** What a long press on this table tile lifts: the set from this tile on (from the first tile: the whole set). */
+  liftSet(id: number): DragSrc | null;
   /** Marker for a drop at `at`, or null when the drop is not allowed there. */
   preview(src: DragSrc, at: DropAt): Mark | null;
   drop(src: DragSrc, at: DropAt): void;
@@ -34,6 +43,7 @@ export interface DragApi {
 }
 
 const LONG_PRESS = 380;
+const grabIdxOf = (s: DragSrc): number => (s.kind === 'tile' ? 0 : Math.max(0, s.grab));
 let active = false;
 
 /**
@@ -58,6 +68,7 @@ export function useDrag(api: DragApi, geo: Geo, rootRef: RefObject<HTMLElement |
     const a = apiRef.current;
     const canTile = a.canDrag(id, from);
     const lift = from === 'board' ? a.liftSet(id) : null;
+    const group = canTile ? a.group(id) : null;
     active = true;
 
     let src: DragSrc | null = null;
@@ -94,14 +105,18 @@ export function useDrag(api: DragApi, geo: Geo, rootRef: RefObject<HTMLElement |
       if (!g?.mark) return;
       const s = g.mark.style;
       if (m.caret) {
-        s.transform = `translate3d(${g.pad + (m.c + (m.caret === 'after' ? 1 : 0)) * g.cw - 2}px, ${cellY(g, m.r)}px, 0)`;
-        s.width = '4px';
+        const cw = 4 / g.s;
+        s.transform = `translate3d(${g.pad + (m.c + (m.caret === 'after' ? 1 : 0)) * g.cw - cw / 2}px, ${cellY(g, m.r)}px, 0)`;
+        s.width = `${cw}px`;
       } else {
         s.transform = `translate3d(${cellX(g, m.c)}px, ${cellY(g, m.r)}px, 0)`;
         s.width = `${(m.len - 1) * g.cw + g.tw}px`;
       }
       s.height = `${g.th}px`;
       g.mark.classList.toggle('caret', !!m.caret);
+      g.mark.classList.toggle('good', m.ok === true);
+      g.mark.classList.toggle('bad', m.ok === false);
+      g.mark.classList.toggle('swap', !!m.swap);
       s.opacity = '1';
     };
 
@@ -121,12 +136,15 @@ export function useDrag(api: DragApi, geo: Geo, rootRef: RefObject<HTMLElement |
       let next: DropAt | null = null;
       const bh = board && boardRect ? cellAt(board, boardRect, scrollTop, hx, hy) : null;
       if (bh) {
-        next = src.kind === 'set'
-          ? { zone: 'board', r: bh.r, c: bh.c - src.grab, side: 'before' }
-          : { zone: 'board', r: bh.r, c: bh.c, side: bh.frac < 0.5 ? 'before' : 'after' };
+        next = src.kind === 'tile'
+          ? { zone: 'board', r: bh.r, c: bh.c, side: bh.frac < 0.5 ? 'before' : 'after' }
+          : { zone: 'board', r: bh.r, c: bh.c - src.grab, side: bh.frac < 0.5 ? 'before' : 'after' };
       } else {
         const rh = rack && rackRect ? cellAt(rack, rackRect, 0, hx, hy) : null;
-        if (rh && rack) next = { zone: 'rack', slot: rh.r * rack.cols + rh.c, side: rh.frac < 0.5 ? 'before' : 'after' };
+        if (rh && rack) {
+          const c = src.kind === 'tile' ? rh.c : Math.max(0, rh.c - src.grab);
+          next = { zone: 'rack', slot: rh.r * rack.cols + c, side: rh.frac < 0.5 ? 'before' : 'after' };
+        }
       }
       const key = next ? JSON.stringify(next) : '';
       if (key !== atKey) {
@@ -134,7 +152,7 @@ export function useDrag(api: DragApi, geo: Geo, rootRef: RefObject<HTMLElement |
         at = next;
         mark = next ? apiRef.current.preview(src, next) : null;
         showMark(mark);
-        if (next) goal = (next.zone === 'board' ? board!.tw : rack!.tw) / srcTw;
+        if (next) goal = (next.zone === 'board' ? board!.tw * board!.s : rack!.tw) / srcTw;
       }
 
       // auto-scroll the table when the tile rests near its upper or lower edge
@@ -157,25 +175,31 @@ export function useDrag(api: DragApi, geo: Geo, rootRef: RefObject<HTMLElement |
     const begin = (s: DragSrc) => {
       src = s;
       const root = rootRef.current;
+      const ids = s.kind === 'tile' ? [s.id] : s.ids;
       elems = s.kind === 'tile'
         ? [srcEl]
-        : s.ids.map((tid) => root?.querySelector<HTMLElement>(`[data-zone="board"][data-tid="${tid}"]`)).filter((el): el is HTMLElement => !!el);
-      if (!elems.length) {
+        : ids.map((tid) => root?.querySelector<HTMLElement>(`[data-tid="${tid}"]`)).filter((el): el is HTMLElement => !!el);
+      if (elems.length !== ids.length) {
         src = null;
         return end(false);
       }
-      const ids = s.kind === 'tile' ? [s.id] : s.ids;
-      const rects = elems.map((el) => el.getBoundingClientRect());
+      let rects = elems.map((el) => el.getBoundingClientRect());
+      if (s.kind === 'tiles') {
+        // a selection may come from everywhere: line the copies up as the block they will form
+        const g = rects[Math.max(0, s.grab)];
+        const step = g.width * 1.07;
+        rects = rects.map((_, i) => new DOMRect(g.left + (i - s.grab) * step, g.top, g.width, g.height));
+      }
       const box = {
         left: Math.min(...rects.map((r) => r.left)),
         top: Math.min(...rects.map((r) => r.top)),
         right: Math.max(...rects.map((r) => r.right)),
         bottom: Math.max(...rects.map((r) => r.bottom)),
       };
-      srcTw = rects[0].width;
-      srcTh = rects[0].height;
+      srcTw = rects[grabIdxOf(s)].width;
+      srcTh = rects[grabIdxOf(s)].height;
       overlay = document.createElement('div');
-      overlay.className = `drag-overlay${s.kind === 'set' ? ' is-set' : ''}`;
+      overlay.className = `drag-overlay${s.kind === 'tile' ? '' : ' is-set'}`;
       Object.assign(overlay.style, {
         width: `${box.right - box.left}px`,
         height: `${box.bottom - box.top}px`,
@@ -193,7 +217,7 @@ export function useDrag(api: DragApi, geo: Geo, rootRef: RefObject<HTMLElement |
         overlay!.appendChild(clone);
         return { id: ids[i], clone, ox, oy };
       });
-      grabIdx = s.kind === 'set' ? Math.max(0, s.grab) : 0;
+      grabIdx = s.kind === 'tile' ? 0 : Math.max(0, s.grab);
       off = { x: sx - box.left, y: sy - box.top };
       document.body.appendChild(overlay);
       for (const el of elems) el.classList.add('ghost');
@@ -202,9 +226,9 @@ export function useDrag(api: DragApi, geo: Geo, rootRef: RefObject<HTMLElement |
       boardRect = board?.el.getBoundingClientRect() ?? null;
       rackRect = rack?.el.getBoundingClientRect() ?? null;
       scrollTop = board?.el.scrollTop ?? 0;
-      root?.classList.add('is-dragging', s.kind === 'set' ? 'drag-set' : 'drag-tile');
+      root?.classList.add('is-dragging', s.kind === 'tile' ? 'drag-tile' : 'drag-set');
       document.body.classList.add('is-dragging');
-      if (s.kind === 'set') buzz(10);
+      if (s.kind !== 'tile') buzz(10);
       raf = requestAnimationFrame(frame);
     };
 
@@ -252,7 +276,8 @@ export function useDrag(api: DragApi, geo: Geo, rootRef: RefObject<HTMLElement |
       y = ev.clientY;
       if (!src && Math.hypot(x - sx, y - sy) > (touch ? 8 : 5)) {
         clearTimeout(longTimer);
-        if (canTile) begin({ kind: 'tile', id, from });
+        if (group && group.length > 1) begin({ kind: 'tiles', ids: group, grab: group.indexOf(id) });
+        else if (canTile) begin({ kind: 'tile', id, from });
         else end(false);
       }
       if (src && ev.cancelable) ev.preventDefault();
@@ -279,7 +304,7 @@ export function useDrag(api: DragApi, geo: Geo, rootRef: RefObject<HTMLElement |
     window.addEventListener('keydown', onKey);
     if (lift) {
       longTimer = window.setTimeout(() => {
-        if (!src) begin({ kind: 'set', k: lift.k, ids: lift.ids, grab: lift.ids.indexOf(id) });
+        if (!src) begin(lift);
       }, LONG_PRESS);
     }
   }, [geo, rootRef]);
