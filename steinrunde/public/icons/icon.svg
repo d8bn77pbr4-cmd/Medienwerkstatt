@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="w" x1="0" x2="1"><stop offset="0" stop-color="#66381b"/><stop offset=".45" stop-color="#84512d"/><stop offset="1" stop-color="#6a3b1d"/></linearGradient>
+    <radialGradient id="l" cx=".5" cy=".22" r=".75"><stop offset="0" stop-color="#ffcf8a" stop-opacity=".42"/><stop offset="1" stop-color="#ffcf8a" stop-opacity="0"/></radialGradient>
+    <linearGradient id="t" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fffdf7"/><stop offset=".55" stop-color="#f7eedb"/><stop offset="1" stop-color="#e8dbbb"/></linearGradient>
+    <filter id="s" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#1a0800" flood-opacity=".55"/></filter>
+  </defs>
+  <rect class="bg" width="512" height="512" rx="112" fill="url(#w)"/>
+  <rect class="bg" width="512" height="512" rx="112" fill="url(#l)"/>
+  <g filter="url(#s)" font-family="'Arial Rounded MT Bold','Nunito',Helvetica,Arial,sans-serif" font-weight="800" font-size="100" text-anchor="middle">
+    <g transform="translate(92 168) rotate(-11 62 84)"><rect width="124" height="170" rx="20" fill="#bba67b"/><rect width="124" height="161" rx="20" fill="url(#t)"/><text x="62" y="116" fill="#c61c26">7</text></g>
+    <g transform="translate(194 140)"><rect width="124" height="170" rx="20" fill="#bba67b"/><rect width="124" height="161" rx="20" fill="url(#t)"/><text x="62" y="116" fill="#1a5cb4">8</text></g>
+    <g transform="translate(296 168) rotate(11 62 84)"><rect width="124" height="170" rx="20" fill="#bba67b"/><rect width="124" height="161" rx="20" fill="url(#t)"/><text x="62" y="116" fill="#e8760b">9</text></g>
+  </g>
+</svg>

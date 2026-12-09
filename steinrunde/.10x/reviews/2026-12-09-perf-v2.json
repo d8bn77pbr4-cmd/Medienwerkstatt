@@ -1,0 +1,50 @@
+{
+  "drag": {
+    "seconds": 7,
+    "fps": 59.6,
+    "p50ms": 16.7,
+    "p95ms": 16.8,
+    "jank": 0,
+    "longTaskMs": 0,
+    "layouts": 15,
+    "styleRecalcs": 431,
+    "layoutMs": 24,
+    "styleMs": 259,
+    "scriptMs": 267,
+    "taskMs": 2108,
+    "paintMs": 72,
+    "rasterMs": 162
+  },
+  "idleTurnClock": {
+    "seconds": 5,
+    "fps": 59.8,
+    "p50ms": 16.7,
+    "p95ms": 16.8,
+    "jank": 0,
+    "longTaskMs": 0,
+    "layouts": 5,
+    "styleRecalcs": 301,
+    "layoutMs": 5,
+    "styleMs": 117,
+    "scriptMs": 71,
+    "taskMs": 811,
+    "paintMs": 3,
+    "rasterMs": 2
+  },
+  "watchDrafts": {
+    "seconds": 5.6,
+    "fps": 59.6,
+    "p50ms": 16.7,
+    "p95ms": 16.7,
+    "jank": 0,
+    "longTaskMs": 0,
+    "layouts": 40,
+    "styleRecalcs": 569,
+    "layoutMs": 94,
+    "styleMs": 433,
+    "scriptMs": 473,
+    "taskMs": 2094,
+    "paintMs": 184,
+    "rasterMs": 448
+  }
+}
